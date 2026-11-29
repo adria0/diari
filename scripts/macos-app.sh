@@ -2,7 +2,7 @@
 # Build diari.app, the macOS app bundle, and optionally install it.
 #   scripts/macos-app.sh            # -> target/release/diari.app
 #   scripts/macos-app.sh install    # ... and copy it to /Applications
-# The icon comes from icons/d-icon.svg (needs rsvg-convert: brew install
+# The icon comes from icons/diari-icon.svg (needs rsvg-convert: brew install
 # librsvg); without it, from icons/diari-256.png.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,7 +24,7 @@ for s in 16 32 128 256 512; do
     name="icon_${s}x${s}.png"
     [[ "$scale" == 2 ]] && name="icon_${s}x${s}@2x.png"
     if command -v rsvg-convert >/dev/null; then
-      rsvg-convert -w "$px" -h "$px" icons/d-icon.svg -o "$ICONSET/$name"
+      rsvg-convert -w "$px" -h "$px" icons/diari-icon.svg -o "$ICONSET/$name"
     else
       sips -z "$px" "$px" icons/diari-256.png --out "$ICONSET/$name" >/dev/null
     fi

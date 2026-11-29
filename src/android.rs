@@ -406,7 +406,7 @@ pub fn register_quick_add_shortcut(app: &AndroidApp) {
             "(Landroid/content/Intent;)Landroid/content/pm/ShortcutInfo$Builder;",
             &[JValue::Object(&intent)],
         )?;
-        // The app icon ("D") as the shortcut's icon.
+        // The app icon as the shortcut's icon.
         let res = env.call_method(activity, "getResources", "()Landroid/content/res/Resources;", &[])?.l()?;
         let (name, kind, pkg) = (env.new_string("ic_launcher")?, env.new_string("mipmap")?, env.new_string("dev.perb.app")?);
         let icon_id = env

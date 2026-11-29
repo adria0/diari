@@ -1,0 +1,15 @@
+<!-- diari Android adaptive-icon foreground: the notebook of diari-icon.svg, inside
+     the 66x66 safe zone of a 108x108 canvas. Transparent (the background layer is separate). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff5df"/><stop offset="100%" stop-color="#d9c7a2"/></linearGradient>
+  </defs>
+  <g transform="translate(54 54) scale(0.36) translate(-132.5 -130)">
+    <rect x="66" y="48" width="140" height="170" rx="16" fill="#0c201c" opacity=".55"/>
+    <rect x="59" y="42" width="140" height="170" rx="16" fill="url(#paper)"/>
+    <path d="M75 42 H83 V212 H75 Q59 212 59 196 V58 Q59 42 75 42" fill="#c6b28a"/>
+    <path d="M121 71 L109 128 M149 71 L137 128 M102 90 H163 M97 110 H158" stroke="#28443e" stroke-width="8" stroke-linecap="round"/>
+    <path d="M102 154 H167 M102 170 H153 M102 186 H134" stroke="#8c967f" stroke-width="5" stroke-linecap="round"/>
+    <path d="M161 42 H179 V85 L170 78 L161 85 Z" fill="#c36b4c"/>
+  </g>
+</svg>

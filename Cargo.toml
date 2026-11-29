@@ -62,7 +62,7 @@ tempfile = "3"
 # in place and keep their data (SSH key, settings, notes).
 package = "dev.perb.app"
 build_targets = ["aarch64-linux-android"]
-# App icon ("D"), generated from icons/*.svg by scripts/icons.sh.
+# App icon (a notebook with a "#"), generated from icons/*.svg by scripts/icons.sh.
 resources = "android/res"
 
 [package.metadata.android.sdk]

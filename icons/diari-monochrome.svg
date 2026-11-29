@@ -1,0 +1,15 @@
+<!-- diari Android themed (monochrome) icon: the notebook as a white silhouette with
+     the "#" and lines cut out. Android tints it; only the alpha counts. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <defs>
+    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect width="256" height="256" fill="#fff"/>
+      <path d="M121 71 L109 128 M149 71 L137 128 M102 90 H163 M97 110 H158" stroke="#000" stroke-width="8" stroke-linecap="round"/>
+      <path d="M102 154 H167 M102 170 H153 M102 186 H134" stroke="#000" stroke-width="5" stroke-linecap="round"/>
+      <path d="M83 42 V212" stroke="#000" stroke-width="4"/>
+    </mask>
+  </defs>
+  <g transform="translate(54 54) scale(0.36) translate(-129 -127)">
+    <rect x="59" y="42" width="140" height="170" rx="16" fill="#fff" mask="url(#cut)"/>
+  </g>
+</svg>
