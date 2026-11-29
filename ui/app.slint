@@ -66,6 +66,8 @@ export struct RichRun {
     underline: bool,
     // ==Highlighted==: drawn on a coloured background.
     highlight: bool,
+    // ~~Struck through~~: a line across.
+    strike: bool,
     // Callout colour (CalloutColors), 0 for the usual.
     color: int,
     selected: bool,
@@ -111,8 +113,23 @@ component Measure inherits Text {
     out property <length> adv: self.preferred-width / 20;
 }
 
+// A chip under a preview block: a #tag (tap to list the notes that have
+// it; `target` is the tag), or a footnote reference (tap to show `note`).
+export struct MdChip {
+    label: string,
+    target: string,
+    note: string,
+}
+
+// A piece of a coloured code block; `class` as in CodeColors.
+export struct CodeSpan {
+    text: string,
+    class: int,
+}
+
 // kind: 0 paragraph, 1-6 heading, 7 code, 8 quote, 9 list item, 10 rule,
-// 11 image (shown), 12 link (tap to open), 13 task, 14 callout title
+// 11 image (shown), 12 link (tap to open), 13 task, 14 callout title,
+// 15 table, 16 chips, 17 footnote
 export struct MdBlock {
     kind: int,
     text: string,
@@ -130,12 +147,31 @@ export struct MdBlock {
     folded: bool,
     // The callout's last row (space follows it).
     callout-last: bool,
+    // A table (kind 15): its cells by column, the header first in each.
+    columns: [[string]],
+    // Chips (kind 16).
+    chips: [MdChip],
+    // A code block (kind 7) in a known language: its lines, coloured.
+    // Empty otherwise.
+    code: [[CodeSpan]],
+}
+
+// Colours of code (src/highlight.rs): 1 comment, 2 string, 3 keyword,
+// 4 number, 5 function, 6 type; anything else is plain.
+global CodeColors {
+    public pure function get(c: int) -> color {
+        if Palette.color-scheme == ColorScheme.dark {
+            return c == 1 ? #7f848e : c == 2 ? #98c379 : c == 3 ? #c678dd : c == 4 ? #d19a66 : c == 5 ? #61afef : c == 6 ? #e5c07b : Palette.foreground;
+        }
+        return c == 1 ? #8a8f98 : c == 2 ? #3f8a2e : c == 3 ? #a626a4 : c == 4 ? #b76b01 : c == 5 ? #2f6fdb : c == 6 ? #a26b00 : Palette.foreground;
+    }
 }
 
 // A callout's colour.
 global CalloutColors {
     public pure function get(c: int) -> color {
-        return c == 1 ? #3b82f6 : c == 2 ? #22a55b : c == 3 ? #e8912d : c == 4 ? #e5484d : c == 5 ? #8b5cf6 : #8a8a8a;
+        // 7: a #tag in the editor.
+        return c == 1 ? #3b82f6 : c == 2 ? #22a55b : c == 3 ? #e8912d : c == 4 ? #e5484d : c == 5 ? #8b5cf6 : c == 7 ? Palette.accent-background : #8a8a8a;
     }
 }
 
@@ -569,6 +605,8 @@ component PreviewView inherits Rectangle {
     callback open-link(string);
     callback toggle-task(int);
     callback toggle-callout(int);
+    // The footnote shown, after tapping its chip.
+    in-out property <string> footnote;
     ListView {
         // A callout's rows share its tinted box, with a bar on the left.
         // Callouts have some space above and below.
@@ -671,7 +709,118 @@ component PreviewView inherits Rectangle {
                     horizontal-stretch: 1;
                 }
             }
-            if b.kind != 10 && b.kind < 11: Rectangle {
+            // A table: a grid of cells, the header bold over a line, with
+            // lines between the columns. Cells don't wrap, so the rows of
+            // every column line up.
+            if b.kind == 15: HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    background: Palette.alternate-background;
+                    border-radius: 4px;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    HorizontalLayout {
+                        for col[i] in b.columns: HorizontalLayout {
+                            if i > 0: Rectangle {
+                                width: 1px;
+                                background: Palette.border;
+                            }
+                            VerticalLayout {
+                                for cell[j] in col: VerticalLayout {
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        padding-top: 5px;
+                                        padding-bottom: 5px;
+                                        Text {
+                                            text: cell;
+                                            wrap: no-wrap;
+                                            color: Palette.foreground;
+                                            font-size: 15px;
+                                            font-weight: j == 0 ? 700 : 400;
+                                        }
+                                    }
+                                    if j == 0: Rectangle {
+                                        height: 1px;
+                                        background: Palette.border;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Tags and footnote references, as small chips.
+            if b.kind == 16: HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                for c in b.chips: Rectangle {
+                    border-radius: 9px;
+                    background: chip-ta.has-hover ? Palette.accent-background.with-alpha(0.22) : Palette.accent-background.with-alpha(0.12);
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 2px;
+                        padding-bottom: 2px;
+                        Text {
+                            text: c.label;
+                            color: Palette.accent-background;
+                            font-size: 13px;
+                        }
+                    }
+                    chip-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if c.target != "" {
+                                root.open-link(c.target);
+                            } else {
+                                root.footnote = c.note;
+                            }
+                        }
+                    }
+                }
+            }
+            if b.kind == 17: Text {
+                text: b.text;
+                wrap: word-wrap;
+                color: Palette.foreground.with-alpha(0.75);
+                font-size: 13px;
+            }
+            // Coloured code. Lines don't wrap: a wide block scrolls sideways.
+            if b.kind == 7 && b.code.length > 0: Rectangle {
+                background: Palette.alternate-background;
+                border-radius: 4px;
+                height: code-lines.preferred-height + 16px;
+                Flickable {
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    height: code-lines.preferred-height;
+                    content-width: max(self.width, code-lines.preferred-width);
+                    content-height: code-lines.preferred-height;
+                    code-lines := VerticalLayout {
+                        for line in b.code: HorizontalLayout {
+                            alignment: start;
+                            // An empty line keeps its height.
+                            Text {
+                                text: "";
+                                width: 0;
+                                font-family: "monospace";
+                                font-size: 13px;
+                            }
+                            for span in line: Text {
+                                text: span.text;
+                                wrap: no-wrap;
+                                color: CodeColors.get(span.class);
+                                font-family: "monospace";
+                                font-size: 13px;
+                                font-italic: span.class == 1;
+                            }
+                        }
+                    }
+                }
+            }
+            if b.kind != 10 && b.kind < 11 && !(b.kind == 7 && b.code.length > 0): Rectangle {
                 background: b.kind == 7 ? Palette.alternate-background : transparent;
                 border-radius: 4px;
                 HorizontalLayout {
@@ -688,6 +837,30 @@ component PreviewView inherits Rectangle {
                 }
             }
           }
+        }
+    }
+    // A tapped footnote, over the bottom of the preview. Tap to close.
+    if root.footnote != "": TouchArea {
+        clicked => { root.footnote = ""; }
+        Rectangle {
+            x: 12px;
+            width: parent.width - 24px;
+            y: parent.height - self.height - 12px;
+            height: footnote-text.preferred-height + 24px;
+            border-radius: 8px;
+            background: Palette.alternate-background;
+            border-width: 1px;
+            border-color: Palette.border;
+            drop-shadow-blur: 8px;
+            drop-shadow-color: #00000040;
+            footnote-text := Text {
+                x: 12px;
+                width: parent.width - 24px;
+                text: root.footnote;
+                wrap: word-wrap;
+                color: Palette.foreground;
+                font-size: 14px;
+            }
         }
     }
 }
@@ -998,6 +1171,13 @@ component RunText inherits Text {
         height: 1px;
         background: root.fg;
     }
+    if root.run.strike: Rectangle {
+        x: 0;
+        y: parent.height / 2;
+        width: root.run.w;
+        height: 1px;
+        background: root.color;
+    }
 }
 
 // The note's text editor, on a paper-coloured background in the light theme
@@ -1026,9 +1206,10 @@ component NoteEditor inherits Rectangle {
     }
     forward-focus: input;
 
-    background: Palette.color-scheme == ColorScheme.dark ? #ffffff0f : #FCF6E5;
+    // Light theme: 25% #FCF6E5 paper, 75% white, and no border.
+    background: Palette.color-scheme == ColorScheme.dark ? #ffffff0f : #FEFDF9;
     border-radius: 4px;
-    border-width: 1px;
+    border-width: Palette.color-scheme == ColorScheme.dark ? 1px : 0px;
     border-color: input.has-focus ? Palette.accent-background : Palette.border;
     accessible-role: text-input;
     accessible-value: root.text;
@@ -1994,7 +2175,7 @@ export component AppWindow inherits Window {
     property <length> inset-left: root.safe-area-insets.left;
     property <length> inset-right: root.safe-area-insets.right;
     property <length> content-width: root.width - root.inset-left - root.inset-right;
-    property <bool> wide: root.content-width >= 720px;
+    out property <bool> wide: root.content-width >= 720px;
 
     // Catches Android's back gesture (and Escape) when no field takes it.
     // It takes the focus back whenever the screen changes, since the key

@@ -1,9 +1,10 @@
 //! Markdown -> flat list of styled blocks rendered by native Slint widgets.
 
-use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Kind {
+    #[default]
     Para,
     Heading(u8),
     Code,
@@ -18,6 +19,12 @@ pub enum Kind {
     /// A link (`[label](target)` or `![alt](target)`), shown below the text
     /// it appears in: the app shows local images and opens everything else.
     Link,
+    /// A table, as aligned rows of text: the header, a line, the rows.
+    Table,
+    /// Chips under the block before: its tags and footnote references.
+    Chips,
+    /// A footnote, at the end of the note: `¹ text`.
+    Footnote,
 }
 
 impl Kind {
@@ -33,11 +40,14 @@ impl Kind {
             Kind::Rule => 10,
             Kind::Link => 12,
             Kind::CalloutTitle => 14,
+            Kind::Table => 15,
+            Kind::Chips => 16,
+            Kind::Footnote => 17,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Block {
     pub kind: Kind,
     pub text: String,
@@ -51,6 +61,26 @@ pub struct Block {
     pub pos: usize,
     /// The callout this block is in (its title row included), if any.
     pub callout: Option<Callout>,
+    /// `Kind::Table`: its rows of cells, the header first.
+    pub cells: Vec<Vec<String>>,
+    /// `Kind::Code`: the language it's written in (` ```rust `), if given.
+    pub lang: String,
+    /// `Kind::Chips`: the chips.
+    pub chips: Vec<Chip>,
+}
+
+/// A chip under a block: a `#tag` (its `target` is the tag), or a footnote
+/// reference (`note` is the footnote's text, `target` empty).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Chip {
+    pub label: String,
+    pub target: String,
+    pub note: String,
+}
+
+/// A number written in superscript digits.
+fn superscript(n: usize) -> String {
+    n.to_string().chars().map(|c| "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().nth(c as usize - '0' as usize).unwrap_or(c)).collect()
 }
 
 /// An Obsidian callout: a quote whose first line is `[!type]`, optionally
@@ -194,6 +224,63 @@ struct State {
     /// The callout's first line (its `[!type] title`) is still in the text
     /// to come and must be left out.
     skip_callout_line: bool,
+    /// Inside `~~struck through~~` text.
+    strike: u32,
+    /// The table being read: its rows of cells, and whether the first is
+    /// the header.
+    table: Option<(Vec<Vec<String>>, bool)>,
+    /// The current block's text that can have tags: no code, no links.
+    plain: String,
+    /// The current block's footnote references: (number, label).
+    refs: Vec<(usize, String)>,
+    /// Footnote labels, in the order they're first referred to.
+    footnotes: Vec<String>,
+    /// The footnote definition being read: its label, and where its blocks
+    /// start in `out`.
+    footnote_def: Option<(String, usize)>,
+    /// Footnote definitions read: their labels and blocks.
+    footnote_defs: Vec<(String, Vec<Block>)>,
+    /// The code block's language.
+    lang: String,
+}
+
+/// Text drawn struck through: each character followed by a combining
+/// long stroke (Slint's `Text` has no strikethrough).
+fn struck(t: &str) -> String {
+    let mut out = String::with_capacity(t.len() * 3);
+    for c in t.chars() {
+        out.push(c);
+        if !c.is_whitespace() {
+            out.push('\u{0336}');
+        }
+    }
+    out
+}
+
+/// A table's rows as aligned text: columns padded to their widest cell,
+/// split by `│`, and a line under the header.
+fn table_text(rows: &[Vec<String>], header: bool) -> String {
+    use unicode_width::UnicodeWidthStr;
+    // Combining strokes take no room.
+    let width = |c: &str| c.replace('\u{0336}', "").width();
+    let ncols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let widths: Vec<usize> = (0..ncols)
+        .map(|i| rows.iter().map(|r| r.get(i).map_or(0, |c| width(c))).max().unwrap_or(0))
+        .collect();
+    let mut lines = Vec::new();
+    for (n, row) in rows.iter().enumerate() {
+        let cells: Vec<String> = (0..ncols)
+            .map(|i| {
+                let c = row.get(i).map_or("", String::as_str);
+                format!("{c}{}", " ".repeat(widths[i] - width(c)))
+            })
+            .collect();
+        lines.push(cells.join(" │ ").trim_end().to_string());
+        if n == 0 && header {
+            lines.push(widths.iter().map(|w| "─".repeat(*w)).collect::<Vec<_>>().join("─┼─"));
+        }
+    }
+    lines.join("\n")
 }
 
 impl State {
@@ -210,7 +297,7 @@ impl State {
             } else {
                 text
             };
-            let text = if kind == Kind::Code { text } else { strip_highlights(&text) };
+            let text = if matches!(kind, Kind::Code | Kind::Table) { text } else { strip_highlights(&text) };
             let callout = self.callout.map(|(c, _)| c);
             if !text.is_empty() || matches!(kind, Kind::Task { .. }) {
                 let pos = match (kind, callout) {
@@ -218,13 +305,30 @@ impl State {
                     (_, Some(c)) => c.pos,
                     _ => 0,
                 };
-                self.out.push(Block { kind, text, indent, target: String::new(), image: false, pos, callout });
+                let lang = if kind == Kind::Code { std::mem::take(&mut self.lang) } else { String::new() };
+                self.out.push(Block { kind, text, indent, pos, callout, lang, ..Default::default() });
             }
+            let pos = callout.map_or(0, |c| c.pos);
             for (target, label, image) in self.links.drain(..) {
-                let pos = callout.map_or(0, |c| c.pos);
-                self.out.push(Block { kind: Kind::Link, text: label, indent, target, image, pos, callout });
+                self.out.push(Block { kind: Kind::Link, text: label, indent, target, image, pos, callout, ..Default::default() });
+            }
+            let mut chips: Vec<Chip> = self
+                .refs
+                .drain(..)
+                .map(|(n, label)| Chip { label: superscript(n), target: String::new(), note: label })
+                .collect();
+            for t in crate::tags::find(&self.plain) {
+                let tag = format!("#{}", t.name);
+                if !chips.iter().any(|c| c.target.eq_ignore_ascii_case(&tag)) {
+                    chips.push(Chip { label: tag.clone(), target: tag, note: String::new() });
+                }
+            }
+            if !chips.is_empty() {
+                self.out.push(Block { kind: Kind::Chips, indent, pos, callout, chips, ..Default::default() });
             }
         }
+        self.refs.clear();
+        self.plain.clear();
         self.buf.clear();
     }
 
@@ -281,9 +385,18 @@ pub fn parse(src: &str) -> Vec<Block> {
         task_pos: 0,
         callout: None,
         skip_callout_line: false,
+        strike: 0,
+        table: None,
+        plain: String::new(),
+        refs: Vec::new(),
+        footnotes: Vec::new(),
+        footnote_def: None,
+        footnote_defs: Vec::new(),
+        lang: String::new(),
     };
 
     for (ev, range) in Parser::new_ext(src, opts).into_offset_iter() {
+        let is_text = matches!(ev, Event::Text(_));
         match ev {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {
@@ -299,9 +412,16 @@ pub fn parse(src: &str) -> Vec<Block> {
                     s.cur = Some((Kind::Heading(l), 0));
                 }
                 Tag::Paragraph => s.ensure_open(),
-                Tag::CodeBlock(_) => {
+                Tag::CodeBlock(k) => {
                     s.flush();
                     s.cur = Some((Kind::Code, s.indent()));
+                    if let CodeBlockKind::Fenced(info) = k {
+                        s.lang = info.split([' ', ',', '{']).next().unwrap_or("").to_string();
+                    }
+                }
+                Tag::FootnoteDefinition(label) => {
+                    s.flush();
+                    s.footnote_def = Some((label.to_string(), s.out.len()));
                 }
                 Tag::BlockQuote(_) => {
                     s.flush();
@@ -321,6 +441,7 @@ pub fn parse(src: &str) -> Vec<Block> {
                                 image: false,
                                 pos: range.start,
                                 callout: Some(c),
+                                ..Default::default()
                             });
                             s.callout = Some((c, s.quote));
                             s.skip_callout_line = true;
@@ -345,11 +466,18 @@ pub fn parse(src: &str) -> Vec<Block> {
                     s.cur = Some((Kind::ListItem, indent));
                     s.buf.push_str(&prefix);
                 }
-                Tag::Table(_) => s.flush(),
-                Tag::TableHead | Tag::TableRow => {
+                Tag::Table(_) => {
                     s.flush();
-                    s.cur = Some((Kind::Code, s.indent()));
+                    s.table = Some((Vec::new(), false));
                 }
+                Tag::TableHead | Tag::TableRow => {
+                    if let Some((rows, header)) = s.table.as_mut() {
+                        *header |= matches!(tag, Tag::TableHead);
+                        rows.push(Vec::new());
+                    }
+                }
+                Tag::TableCell => s.buf.clear(),
+                Tag::Strikethrough => s.strike += 1,
                 // A link to a note: its target is kept as `[[Name]]`.
                 Tag::Link { link_type: LinkType::WikiLink { .. }, dest_url, .. } => {
                     s.start_link(&format!("[[{dest_url}]]"), false)
@@ -372,30 +500,68 @@ pub fn parse(src: &str) -> Vec<Block> {
                     s.flush();
                     s.lists.pop();
                 }
-                TagEnd::TableCell => s.buf.push_str(" | "),
-                TagEnd::TableHead | TagEnd::TableRow => {
-                    let trimmed = s.buf.trim_end().trim_end_matches('|').trim_end().to_string();
-                    s.buf = trimmed;
+                TagEnd::TableCell => {
+                    let cell = strip_highlights(s.buf.trim());
+                    s.buf.clear();
+                    if let Some(row) = s.table.as_mut().and_then(|(rows, _)| rows.last_mut()) {
+                        row.push(cell);
+                    }
+                }
+                TagEnd::Table => {
+                    if let Some((rows, header)) = s.table.take() {
+                        s.cur = Some((Kind::Table, s.indent()));
+                        s.buf = table_text(&rows, header);
+                        s.flush();
+                        // The rows, every one as wide as the widest.
+                        let ncols = rows.iter().map(Vec::len).max().unwrap_or(0);
+                        let cells = rows.into_iter().map(|mut r| {
+                            r.resize(ncols, String::new());
+                            r
+                        });
+                        if let Some(b) = s.out.iter_mut().rev().find(|b| b.kind == Kind::Table) {
+                            b.cells = cells.collect();
+                        }
+                    }
+                }
+                TagEnd::Strikethrough => s.strike = s.strike.saturating_sub(1),
+                TagEnd::FootnoteDefinition => {
                     s.flush();
+                    if let Some((label, start)) = s.footnote_def.take() {
+                        let blocks = s.out.split_off(start.min(s.out.len()));
+                        s.footnote_defs.push((label, blocks));
+                    }
                 }
                 TagEnd::Link | TagEnd::Image => s.end_link(),
                 _ => {}
             },
-            Event::Text(t) => {
-                s.ensure_open();
-                s.buf.push_str(&t);
-            }
-            Event::Code(t) => {
-                s.ensure_open();
-                s.buf.push_str(&t);
+            Event::Text(t) | Event::Code(t) => {
+                if s.table.is_none() {
+                    s.ensure_open();
+                }
+                // Tags are looked for in text, not in code or links.
+                let taggable = is_text
+                    && s.open_link.is_none()
+                    && !matches!(s.cur, Some((Kind::Code, _)));
+                if taggable {
+                    s.plain.push_str(&t);
+                } else {
+                    s.plain.push(' ');
+                }
+                if s.strike > 0 {
+                    s.buf.push_str(&struck(&t));
+                } else {
+                    s.buf.push_str(&t);
+                }
             }
             Event::Html(t) | Event::InlineHtml(t) => {
                 s.ensure_open();
                 s.buf.push_str(&t);
             }
             // Show line breaks as written (a diary, not a typeset document).
-            Event::SoftBreak => s.buf.push('\n'),
-            Event::HardBreak => s.buf.push('\n'),
+            Event::SoftBreak | Event::HardBreak => {
+                s.buf.push('\n');
+                s.plain.push('\n');
+            }
             Event::Rule => {
                 s.flush();
                 s.out.push(Block {
@@ -406,6 +572,7 @@ pub fn parse(src: &str) -> Vec<Block> {
                     image: false,
                     pos: 0,
                     callout: s.callout.map(|(c, _)| c),
+                    ..Default::default()
                 });
             }
             // The item becomes a task: drop its bullet, keep where the box is.
@@ -418,16 +585,72 @@ pub fn parse(src: &str) -> Vec<Block> {
                     s.buf.push_str(if done { "[x] " } else { "[ ] " });
                 }
             }
+            // Shown as a superscript number, with a chip under the block
+            // that shows the footnote.
             Event::FootnoteReference(r) => {
-                s.buf.push('[');
-                s.buf.push_str(&r);
-                s.buf.push(']');
+                s.ensure_open();
+                let n = match s.footnotes.iter().position(|l| *l == *r) {
+                    Some(i) => i + 1,
+                    None => {
+                        s.footnotes.push(r.to_string());
+                        s.footnotes.len()
+                    }
+                };
+                s.buf.push_str(&superscript(n));
+                s.plain.push(' ');
+                if s.footnote_def.is_none() && !s.refs.iter().any(|(m, _)| *m == n) {
+                    s.refs.push((n, r.to_string()));
+                }
             }
             _ => {}
         }
     }
     s.flush();
+    footnotes(&mut s);
     s.out
+}
+
+/// Footnote definitions go to the end of the note, under a line, numbered
+/// in the order they're referred to; chips that refer to one get its text.
+fn footnotes(s: &mut State) {
+    if s.footnote_defs.is_empty() {
+        return;
+    }
+    let number = |label: &str| s.footnotes.iter().position(|l| l == label).map_or(usize::MAX, |i| i + 1);
+    let mut defs = std::mem::take(&mut s.footnote_defs);
+    defs.sort_by_key(|(label, _)| number(label));
+    let mut next = s.footnotes.len();
+    let mut texts: Vec<(String, String)> = Vec::new();
+    s.out.push(Block { kind: Kind::Rule, ..Default::default() });
+    for (label, mut blocks) in defs {
+        let n = match number(&label) {
+            usize::MAX => {
+                next += 1;
+                next
+            }
+            n => n,
+        };
+        let text: Vec<&str> = blocks.iter().filter(|b| b.kind != Kind::Chips).map(|b| b.text.as_str()).collect();
+        texts.push((label, text.join("\n")));
+        for b in &mut blocks {
+            if b.kind == Kind::Para {
+                b.kind = Kind::Footnote;
+            }
+        }
+        match blocks.first_mut() {
+            Some(first) if first.kind == Kind::Footnote => first.text = format!("{} {}", superscript(n), first.text),
+            _ => blocks.insert(0, Block { kind: Kind::Footnote, text: superscript(n), ..Default::default() }),
+        }
+        s.out.extend(blocks);
+    }
+    for b in &mut s.out {
+        for c in &mut b.chips {
+            if c.target.is_empty() {
+                let text = texts.iter().find(|(l, _)| *l == c.note).map_or("", |(_, t)| t.as_str());
+                c.note = format!("{} {text}", c.label);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -573,10 +796,57 @@ mod tests {
 
     #[test]
     fn table() {
-        let got = kinds("| a | b |\n|---|---|\n| 1 | 2 |\n");
+        let got = kinds("| Day | Plan |\n|---|---|\n| Mon | Swim |\n| Tuesday | ==Read== |\n\nafter\n");
+        assert_eq!(parse("| a | b |\n|---|---|\n| 1 |\n")[0].cells, vec![vec!["a", "b"], vec!["1", ""]]);
         assert_eq!(
             got,
-            vec![(Kind::Code, "a | b".into(), 0), (Kind::Code, "1 | 2".into(), 0)]
+            vec![
+                (Kind::Table, "Day     │ Plan\n────────┼─────\nMon     │ Swim\nTuesday │ Read".into(), 0),
+                (Kind::Para, "after".into(), 0),
+            ]
         );
+    }
+
+    #[test]
+    fn strikethrough() {
+        let b = parse("a ~~no go~~ b\n");
+        assert_eq!(b[0].text, "a n\u{336}o\u{336} g\u{336}o\u{336} b");
+    }
+
+    #[test]
+    fn tag_chips() {
+        let b = parse("Avui #feina i #Casa, `#codi` [#no](x)\n\n```\n#res\n```\n");
+        assert_eq!(b[0].text, "Avui #feina i #Casa, #codi #no");
+        let chips: Vec<_> = b.iter().flat_map(|b| &b.chips).map(|c| (c.label.as_str(), c.target.as_str())).collect();
+        assert_eq!(chips, vec![("#feina", "#feina"), ("#Casa", "#Casa")]);
+        // The chips come after the block's links.
+        assert_eq!(b.iter().map(|b| b.kind).collect::<Vec<_>>(), vec![Kind::Para, Kind::Link, Kind::Chips, Kind::Code]);
+    }
+
+    #[test]
+    fn footnotes_go_last() {
+        let src = "Un[^b] i dos[^a].\n\n[^a]: La A.\n[^b]: La B, #idea.\n\nFi\n";
+        let b = parse(src);
+        let got: Vec<_> = b.iter().map(|b| (b.kind, b.text.as_str())).collect();
+        assert_eq!(
+            got,
+            vec![
+                (Kind::Para, "Un¹ i dos²."),
+                (Kind::Chips, ""),
+                (Kind::Para, "Fi"),
+                (Kind::Rule, ""),
+                (Kind::Footnote, "¹ La B, #idea."),
+                (Kind::Chips, ""),
+                (Kind::Footnote, "² La A."),
+            ]
+        );
+        let notes: Vec<_> = b[1].chips.iter().map(|c| (c.label.as_str(), c.note.as_str())).collect();
+        assert_eq!(notes, vec![("¹", "¹ La B, #idea."), ("²", "² La A.")]);
+    }
+
+    #[test]
+    fn code_language() {
+        let b = parse("```rust ignore\nfn x() {}\n```\n\n```\nplain\n```\n");
+        assert_eq!((b[0].lang.as_str(), b[1].lang.as_str()), ("rust", ""));
     }
 }

@@ -30,6 +30,10 @@ const DIM: u8 = 4;
 const PREEDIT: u8 = 8;
 /// `==highlighted==` text: drawn on a coloured background.
 const HIGHLIGHT: u8 = 16;
+/// `~~struck through~~` text: a line across.
+const STRIKE: u8 = 32;
+/// The colour of `#tags` (CalloutColors in ui/app.slint: the accent).
+const TAG_COLOR: u8 = 7;
 
 /// The editor font, measured by the UI for each size class.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -50,7 +54,8 @@ struct Glyph {
     x: f32,
     w: f32,
     flags: u8,
-    /// Callout colour (`markdown::CalloutColor::code`), 0 outside callouts.
+    /// Callout colour (`markdown::CalloutColor::code`), `TAG_COLOR` on a
+    /// tag, 0 otherwise.
     color: u8,
     /// Drawn on its own (not in a run): characters the editor font may not
     /// have (their fallback font's width differs), tabs and control chars.
@@ -87,7 +92,10 @@ pub struct Run {
     pub underline: bool,
     /// Highlighted (`==text==`).
     pub highlight: bool,
-    /// Callout colour (`markdown::CalloutColor::code`), 0 for the usual.
+    /// Struck through (`~~text~~`).
+    pub strike: bool,
+    /// Callout colour (`markdown::CalloutColor::code`) or `TAG_COLOR`, 0
+    /// for the usual.
     pub color: i32,
     /// In the selection: drawn in the selection's text colour.
     pub selected: bool,
@@ -174,7 +182,7 @@ fn styles(text: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
             *b |= f;
         }
     };
-    let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
     let mut in_code_block = false;
     for (ev, r) in Parser::new_ext(text, opts).into_offset_iter() {
         let r = r.start.min(text.len())..r.end.min(text.len());
@@ -182,6 +190,11 @@ fn styles(text: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
             Event::Start(Tag::CodeBlock(_)) => in_code_block = true,
             Event::End(pulldown_cmark::TagEnd::CodeBlock) => in_code_block = false,
             Event::Text(_) if !in_code_block => {
+                for t in crate::tags::find(&text[r.clone()]) {
+                    for b in &mut color[r.start + t.start..r.start + t.end] {
+                        *b = TAG_COLOR;
+                    }
+                }
                 for h in crate::markdown::highlight_ranges(&text[r.clone()]) {
                     let h = r.start + h.start..r.start + h.end;
                     mark(&mut flags, h.clone(), HIGHLIGHT);
@@ -221,6 +234,34 @@ fn styles(text: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
                 }
                 mark(&mut flags, r.start + open..end, DIM);
                 mark(&mut flags, end..line_end, BOLD);
+            }
+            Event::Start(Tag::Strikethrough) => {
+                mark(&mut flags, r.clone(), STRIKE);
+                // Its `~~` (or `~`) on each side.
+                let n = bytes[r.clone()].iter().take_while(|&&c| c == b'~').count();
+                if n > 0 && r.len() >= 2 * n && bytes[r.end - n..r.end].iter().all(|&c| c == b'~') {
+                    mark(&mut flags, r.start..r.start + n, DIM);
+                    mark(&mut flags, r.end - n..r.end, DIM);
+                }
+            }
+            // A table: the header bold, the `|`s and the line under the
+            // header faint.
+            Event::Start(Tag::TableHead) => mark(&mut flags, r.clone(), BOLD),
+            Event::Start(Tag::Table(_)) => {
+                let mut line_start = r.start;
+                for (n, line) in text[r.clone()].split_inclusive('\n').enumerate() {
+                    let end = line_start + line.len();
+                    if n == 1 {
+                        mark(&mut flags, line_start..end, DIM);
+                    } else {
+                        for (i, c) in line.bytes().enumerate() {
+                            if c == b'|' && (i == 0 || line.as_bytes()[i - 1] != b'\\') {
+                                mark(&mut flags, line_start + i..line_start + i + 1, DIM);
+                            }
+                        }
+                    }
+                    line_start = end;
+                }
             }
             Event::Start(Tag::Strong) | Event::Start(Tag::Emphasis) => {
                 let (f, n) = if matches!(ev, Event::Start(Tag::Strong)) { (BOLD, 2) } else { (ITALIC, 1) };
@@ -580,6 +621,7 @@ impl Layout {
                         dim: g.flags & DIM != 0,
                         underline,
                         highlight: g.flags & HIGHLIGHT != 0,
+                        strike: g.flags & STRIKE != 0,
                         color: g.color as i32,
                         selected: selected(g),
                     });
@@ -676,6 +718,7 @@ pub fn install(ui: &crate::AppWindow) {
                     dim: r.dim,
                     underline: r.underline,
                     highlight: r.highlight,
+                    strike: r.strike,
                     color: r.color,
                     selected: r.selected,
                 })
@@ -929,5 +972,12 @@ mod tests {
         let l = Layout::new("hola món, adéu", 0, "", 600.0, &m());
         assert_eq!(l.word(6), (5, 9));
         assert_eq!(l.word(1), (0, 4));
+    }
+
+    #[test]
+    fn tags_are_coloured() {
+        let (_, _, color) = styles("a #feina b\n\n`#no`\n");
+        assert_eq!(&color[..11], &[0, 0, TAG_COLOR, TAG_COLOR, TAG_COLOR, TAG_COLOR, TAG_COLOR, TAG_COLOR, 0, 0, 0]);
+        assert!(color[11..].iter().all(|&c| c == 0));
     }
 }

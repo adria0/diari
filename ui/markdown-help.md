@@ -72,11 +72,33 @@ Types and colours:
 
 > [!quote] quote, cite
 
+## Tags
+
+A word with # in front is a tag: #idea, #feina/reunió (nested).
+In Preview, tap a tag to list the notes that have it. While you
+type #, tags you've used show above the editor. Searching for
+#feina finds the notes tagged #feina or #feina/reunió.
+
+## Footnotes
+
+A sentence with a footnote.[^1] And another one.[^note]
+
+[^1]: Footnotes go at the end of the note, numbered.
+[^note]: In Preview, tap the number under the sentence to read it.
+
 ## Code
 
 ```
 A code block:
 **nothing** is styled in here.
+```
+
+With the language after the ```, it's coloured in Preview:
+
+```python
+# rust, py, js, sh, go, c, sql, yaml, json, html…
+def greet(name):
+    return f"Hello, {name}!"
 ```
 
 ## Tables

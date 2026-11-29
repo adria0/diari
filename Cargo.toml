@@ -29,6 +29,7 @@ whisper-rs = { version = "0.16", features = ["log_backend"] }
 unicode-segmentation = "1"
 unicode-width = "0.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # Access to winit's window events, for files dropped from other apps.

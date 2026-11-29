@@ -1,6 +1,7 @@
 pub mod attachments;
 pub mod calendar;
 pub mod config;
+pub mod highlight;
 pub mod images;
 pub mod links;
 #[cfg(target_os = "android")]
@@ -11,6 +12,7 @@ pub mod markdown;
 pub mod notes;
 pub mod richedit;
 pub mod sync;
+pub mod tags;
 pub mod voice;
 pub mod workspaces;
 
@@ -77,8 +79,13 @@ struct App {
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pending_photo: RefCell<Option<(String, Option<String>)>>,
     /// Decoded preview pictures. Local files are keyed with their mtime.
-    /// A `[[…` link being typed: where its name starts and the cursor.
+    /// A `[[…` link (or a `#tag`) being typed: where its name starts and
+    /// the cursor.
     link_query: Cell<Option<(usize, usize)>>,
+    /// What's being typed is a tag, not a link.
+    tag_query: Cell<bool>,
+    /// The tags used in the notes, for suggestions; `None` after a change.
+    all_tags: RefCell<Option<Vec<(String, usize)>>>,
     /// "Later" was tapped on the offer to move the notes into diari/.
     migration_later: Cell<bool>,
     /// Bumped to move the editor's cursor (see `cursor-request`).
@@ -132,6 +139,44 @@ static LAUNCH: Mutex<Option<Launch>> = Mutex::new(None);
 
 pub fn set_launch(launch: Launch) {
     *LAUNCH.lock().unwrap() = Some(launch);
+}
+
+/// A table's cells by column (MdBlock.columns), so the preview lays out
+/// each column as one piece and they line up.
+fn table_columns(rows: &[Vec<String>]) -> ModelRc<ModelRc<SharedString>> {
+    let ncols = rows.first().map_or(0, Vec::len);
+    let cols: Vec<ModelRc<SharedString>> = (0..ncols)
+        .map(|i| {
+            let col: Vec<SharedString> = rows.iter().map(|r| r[i].as_str().into()).collect();
+            ModelRc::new(VecModel::from(col))
+        })
+        .collect();
+    ModelRc::new(VecModel::from(cols))
+}
+
+/// A block's chips (MdBlock.chips).
+fn chips(chips: &[markdown::Chip]) -> ModelRc<MdChip> {
+    let v: Vec<MdChip> = chips
+        .iter()
+        .map(|c| MdChip { label: c.label.as_str().into(), target: c.target.as_str().into(), note: c.note.as_str().into() })
+        .collect();
+    ModelRc::new(VecModel::from(v))
+}
+
+/// A code block's lines, coloured (MdBlock.code), if its language is known.
+fn code_lines(b: &markdown::Block) -> ModelRc<ModelRc<CodeSpan>> {
+    let Some(lines) = (b.kind == markdown::Kind::Code).then(|| highlight::highlight(&b.text, &b.lang)).flatten() else {
+        return ModelRc::default();
+    };
+    let lines: Vec<ModelRc<CodeSpan>> = lines
+        .into_iter()
+        .map(|l| {
+            let spans: Vec<CodeSpan> =
+                l.into_iter().map(|(text, c)| CodeSpan { text: text.into(), class: c as i32 }).collect();
+            ModelRc::new(VecModel::from(spans))
+        })
+        .collect();
+    ModelRc::new(VecModel::from(lines))
 }
 
 /// MdBlock.kind of an image shown in the preview (see ui/app.slint).
@@ -447,6 +492,7 @@ impl App {
         match res {
             Ok(()) => {
                 ed.saved = text;
+                self.all_tags.borrow_mut().take();
                 ui.set_dirty(false);
                 let engine = self.engine.clone();
                 self.sync_timer.start(TimerMode::SingleShot, SYNC_AFTER_SAVE_DELAY, move || engine.request());
@@ -1037,6 +1083,10 @@ impl App {
     /// A link in the preview was tapped: open the web page, or the attached
     /// file with the system's app for it.
     fn open_link(self: &Rc<Self>, target: &str) {
+        if target.starts_with('#') {
+            self.open_tag(target);
+            return;
+        }
         if let Some(name) = target.strip_prefix("[[").and_then(|t| t.strip_suffix("]]")) {
             self.open_wikilink(name);
             return;
@@ -1055,6 +1105,18 @@ impl App {
         }
     }
 
+    /// A `#tag` was tapped: list the notes that have it. On a narrow screen
+    /// the note is closed to show the list.
+    fn open_tag(self: &Rc<Self>, tag: &str) {
+        let ui = self.ui();
+        ui.set_filter(tag.into());
+        if !ui.get_wide() {
+            self.save_now();
+            self.close_editor();
+        }
+        self.refresh_list();
+    }
+
     /// The notes linking to the open one, for the row under the editor.
     fn update_backlinks(&self) {
         let note = self.editor.borrow().path.clone();
@@ -1071,20 +1133,38 @@ impl App {
     }
 
     /// After each change in the editor: offer note names while a `[[…` link
-    /// is being typed.
+    /// is being typed, and tags while a `#tag` is.
     fn link_typed(&self, text: &str, cursor: usize, preedit: &str) {
-        match links::pending_query(text, cursor) {
+        if let Some((start, typed)) = links::pending_query(text, cursor) {
+            self.tag_query.set(false);
+            return self.offer_links(start, cursor, &format!("{typed}{preedit}"));
+        }
+        match tags::pending_query(text, cursor) {
             Some((start, typed)) => {
-                let rels: Vec<String> =
-                    notes::list(&self.shared.notes_dir).into_iter().map(|n| n.rel_path).collect();
-                let ws = self.editor.borrow().path.as_deref().map(workspaces::folder_of).unwrap_or("").to_string();
-                let names = links::suggestions(&rels, &format!("{typed}{preedit}"), 8, &ws);
+                let mut cache = self.all_tags.borrow_mut();
+                let all = cache.get_or_insert_with(|| tags::all(&self.shared.notes_dir));
+                let names = tags::suggestions(all, &format!("{typed}{preedit}"), 8);
+                if names.is_empty() {
+                    drop(cache);
+                    return self.clear_link_suggestions();
+                }
                 self.link_query.set(Some((start, cursor)));
+                self.tag_query.set(true);
                 let names: Vec<SharedString> = names.into_iter().map(Into::into).collect();
                 self.ui().set_link_suggestions(ModelRc::new(VecModel::from(names)));
             }
             None => self.clear_link_suggestions(),
         }
+    }
+
+    /// Offer note names for the `[[…` link being typed.
+    fn offer_links(&self, start: usize, cursor: usize, typed: &str) {
+        let rels: Vec<String> = notes::list(&self.shared.notes_dir).into_iter().map(|n| n.rel_path).collect();
+        let ws = self.editor.borrow().path.as_deref().map(workspaces::folder_of).unwrap_or("").to_string();
+        let names = links::suggestions(&rels, typed, 8, &ws);
+        self.link_query.set(Some((start, cursor)));
+        let names: Vec<SharedString> = names.into_iter().map(Into::into).collect();
+        self.ui().set_link_suggestions(ModelRc::new(VecModel::from(names)));
     }
 
     fn clear_link_suggestions(&self) {
@@ -1103,7 +1183,11 @@ impl App {
             self.clear_link_suggestions();
             return;
         }
-        let (new, pos) = links::complete(&text, start, cursor, name);
+        let (new, pos) = if self.tag_query.get() {
+            tags::complete(&text, start, cursor, name)
+        } else {
+            links::complete(&text, start, cursor, name)
+        };
         self.set_text(&new);
         self.mark_edited();
         self.clear_link_suggestions();
@@ -1326,6 +1410,7 @@ impl App {
                     }
                 }
                 let checked = matches!(b.kind, markdown::Kind::Task { done: true });
+                let code = code_lines(&b);
                 MdBlock {
                     kind,
                     text: b.text.into(),
@@ -1338,6 +1423,9 @@ impl App {
                     foldable: b.callout.is_some_and(|c| c.fold.is_some()),
                     folded: b.callout.as_ref().is_some_and(folded),
                     callout_last: false,
+                    columns: table_columns(&b.cells),
+                    chips: chips(&b.chips),
+                    code,
                 }
             })
             .collect();
@@ -1590,6 +1678,7 @@ impl App {
 
     /// Files may have changed on disk: refresh the list and the open note.
     fn reload_after_sync(self: &Rc<Self>) {
+        self.all_tags.borrow_mut().take();
         self.adopt_strays();
         self.refresh_list();
         // Another device may have added links to the open note.
@@ -1628,6 +1717,7 @@ pub fn run(
     let cfg = Config::load(&data_dir);
     let notes_dir = notes_dir(&cfg);
     std::fs::create_dir_all(&notes_dir)?;
+    highlight::warm_up();
     log::info!("data dir {}, notes dir {}", data_dir.display(), notes_dir.display());
     let keys = Keys::load_or_generate(&data_dir, &format!("diari@{}", cfg.device_name))?;
 
@@ -1673,6 +1763,8 @@ pub fn run(
         pending_photo: RefCell::default(),
         pictures: RefCell::default(),
         link_query: Cell::new(None),
+        tag_query: Cell::new(false),
+        all_tags: RefCell::new(None),
         migration_later: Cell::new(false),
         cursor_request: Cell::new(0),
         callouts_toggled: RefCell::default(),

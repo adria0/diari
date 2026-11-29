@@ -27,9 +27,15 @@ demo_notes() {
 - [x] Book train tickets
 - [ ] Review the [[Roadmap]]
 - [ ] Buy *good* coffee beans
+- [x] ~~Call the plumber~~
+
+| Day | Plan |
+|-----|------|
+| Sat | Swim |
+| Sun | Hike |
 
 - 08:12 Morning run, 5 km along the river.
-- 11:40 Idea: **weekly review** note every Friday.
+- 11:40 Idea: **weekly review** note every Friday. #idea
 MD
   cat > "$dir/feina/Roadmap.md" <<'MD'
 # Roadmap

@@ -64,6 +64,21 @@ const SNIPPET_CHARS: usize = 80;
 /// Notes whose path or text contains `query` (case-insensitive), most
 /// recently modified first. An empty query returns every note.
 pub fn search(dir: &Path, query: &str) -> Vec<SearchHit> {
+    // `#tag`: the notes that have that tag (or one nested in it).
+    if let Some(tag) = query.trim().strip_prefix('#').filter(|t| crate::tags::find(&format!("#{t}")).first().is_some_and(|f| f.name == *t)) {
+        return list(dir)
+            .into_iter()
+            .filter_map(|note| {
+                let text = read(dir, &note.rel_path).ok()?;
+                crate::tags::in_note(&text).iter().any(|t| crate::tags::matches(t, tag)).then_some(())?;
+                let line = text
+                    .lines()
+                    .find(|l| crate::tags::find(l).iter().any(|t| crate::tags::matches(&t.name, tag)))
+                    .unwrap_or("");
+                Some(SearchHit { snippet: Some(snippet(line, &format!("#{}", tag.to_lowercase()))), note })
+            })
+            .collect();
+    }
     let q = query.trim().to_lowercase();
     list(dir)
         .into_iter()
@@ -380,6 +395,19 @@ mod tests {
             ]
         );
         assert!(search(d, "missing").is_empty());
+    }
+
+    #[test]
+    fn search_tags() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        write(d, "a.md", "# A\n\n- reunió #Feina/equip\n").unwrap();
+        write(d, "b.md", "#feinada\n").unwrap();
+        write(d, "c.md", "`#feina`\n").unwrap();
+        let hits: Vec<_> = search(d, "#feina").into_iter().map(|h| (h.note.rel_path, h.snippet)).collect();
+        assert_eq!(hits, vec![("a.md".to_string(), Some("- reunió #Feina/equip".to_string()))]);
+        // Not a tag: searched as text.
+        assert_eq!(search(d, "# A").len(), 1);
     }
 
     #[test]
