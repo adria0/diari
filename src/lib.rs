@@ -450,6 +450,7 @@ impl App {
         let advanced = ui.get_advanced();
         let ws = self.active_workspace();
         let prefix = format!("{ws}/");
+        let today = chrono::Local::now().date_naive();
         let items: Vec<NoteItem> = notes::search(&self.shared.notes_dir, &ui.get_filter())
             .into_iter()
             .filter(|hit| advanced || !calendar::is_config(&hit.note.rel_path))
@@ -458,10 +459,23 @@ impl App {
                 let n = hit.note;
                 let modified: chrono::DateTime<chrono::Local> = n.modified.into();
                 let shown = if ws.is_empty() { n.rel_path.as_str() } else { &n.rel_path[prefix.len()..] };
+                let modified_str = || modified.format("%Y-%m-%d %H:%M").to_string();
+                // A diary entry (`yyyy_mm_dd`) shows its day, and only its
+                // tags under it (nothing when it has none).
+                if let Some(day) = notes::diary_date(&n.rel_path) {
+                    let text = notes::read(&self.shared.notes_dir, &n.rel_path).unwrap_or_default();
+                    let mut seen: Vec<String> = Vec::new();
+                    for t in tags::in_note(&text) {
+                        if !seen.iter().any(|s| s.eq_ignore_ascii_case(&t)) {
+                            seen.push(t);
+                        }
+                    }
+                    let subtitle = seen.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ");
+                    let title = notes::diary_title(day, today);
+                    return NoteItem { path: n.rel_path.into(), title: title.into(), subtitle: subtitle.into() };
+                }
                 let title = shown.strip_suffix(".md").unwrap_or(shown).to_string();
-                let subtitle = hit
-                    .snippet
-                    .unwrap_or_else(|| modified.format("%Y-%m-%d %H:%M").to_string());
+                let subtitle = hit.snippet.unwrap_or_else(modified_str);
                 NoteItem { path: n.rel_path.into(), title: title.into(), subtitle: subtitle.into() }
             })
             .collect();

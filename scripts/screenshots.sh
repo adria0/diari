@@ -11,8 +11,9 @@ WHAT="${1:-all}"
 
 # Demo notes repo: a journal with today's note, and a second workspace.
 demo_notes() {
-  local dir="$1" today
+  local dir="$1" today yesterday
   today="$(date +%Y_%m_%d)"
+  yesterday="$(date -v-1d +%Y_%m_%d)"
   mkdir -p "$dir/diari" "$dir/feina"
   printf '# workspace\n```yaml\nname: Diari\n```\n' > "$dir/diari/CONFIG.md"
   printf '# workspace\n```yaml\nname: Feina\ncolor: "#3b82f6"\n```\n' > "$dir/feina/CONFIG.md"
@@ -34,9 +35,16 @@ demo_notes() {
 | Sat | Swim |
 | Sun | Hike |
 
-- 08:12 Morning run, 5 km along the river.
+- 08:12 Morning run, 5 km along the river. #running
 - 11:40 Idea: **weekly review** note every Friday. #idea
 MD
+  cat > "$dir/diari/$yesterday.md" <<MD
+# $yesterday
+
+- 19:30 Dinner at home with friends. #family
+- 22:10 Finished the book about the Pyrenees. #reading
+MD
+  touch -t "$(date -v-1d +%Y%m%d)2300" "$dir/diari/$yesterday.md"
   cat > "$dir/feina/Roadmap.md" <<'MD'
 # Roadmap
 

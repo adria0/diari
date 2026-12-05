@@ -69,9 +69,9 @@ fn menu_entries_work() {
     let v = voices.clone();
     ui.on_voice_record(move |into_note| v.borrow_mut().push(into_note));
 
-    // The header has only Preview and the menu (plus the note's name).
-    assert!(visible(&ui, "Preview") && visible(&ui, "Menu"));
-    assert!(!visible(&ui, "Rename") && !visible(&ui, "Delete") && !visible(&ui, "History"));
+    // The header has only the menu (plus the note's name).
+    assert!(visible(&ui, "Menu"));
+    assert!(!visible(&ui, "Preview") && !visible(&ui, "Rename") && !visible(&ui, "Delete") && !visible(&ui, "History"));
 
     // Check config
     click(&ui, "Menu");

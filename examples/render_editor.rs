@@ -108,4 +108,19 @@ fn main() {
     let t = ui.get_editor_text();
     let line = t.lines().position(|l| l.contains('X'));
     println!("X typed on line {:?}", line.map(|l| l + 1));
+    // Focus mode: Cmd-F (Ctrl-F elsewhere) from the editor, then Escape.
+    // On Apple platforms Slint reports Cmd as `control`: send the key that
+    // ends up there.
+    click(900., 130.);
+    let cmd: slint::SharedString = Key::Control.into();
+    win.dispatch_event(WindowEvent::KeyPressed { text: cmd.clone() });
+    key("f".into());
+    win.dispatch_event(WindowEvent::KeyReleased { text: cmd.clone() });
+    println!("focus mode after Cmd-F: {}", ui.get_focus_mode());
+    key("Y".into());
+    save(&win, &format!("{out}/r6.png"));
+    key(Key::Escape.into());
+    println!("focus mode after Escape: {}", ui.get_focus_mode());
+    println!("Y typed in focus mode: {}", ui.get_editor_text().contains('Y'));
+    save(&win, &format!("{out}/r7.png"));
 }

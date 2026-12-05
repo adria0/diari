@@ -253,6 +253,27 @@ pub fn default_new_name(dir: &Path, today: chrono::NaiveDate) -> String {
     }
 }
 
+/// The day of a diary entry: a note named `yyyy_mm_dd.md`, in any folder.
+pub fn diary_date(rel: &str) -> Option<chrono::NaiveDate> {
+    let name = rel.rsplit('/').next()?;
+    let stem = name.strip_suffix(".md").unwrap_or(name);
+    if stem.len() != 10 {
+        return None;
+    }
+    chrono::NaiveDate::parse_from_str(stem, "%Y_%m_%d").ok()
+}
+
+/// How a diary entry is named in the note list: "Saturday 5 December",
+/// with the year when it isn't `today`'s.
+pub fn diary_title(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    if day.year() == today.year() {
+        day.format("%A %-d %B").to_string()
+    } else {
+        day.format("%A %-d %B %Y").to_string()
+    }
+}
+
 /// Path of today's note (`yyyy_mm_dd.md`, in the journal workspace),
 /// creating it if it doesn't exist.
 pub fn today(dir: &Path, today: chrono::NaiveDate) -> io::Result<String> {
@@ -348,6 +369,18 @@ mod tests {
         assert!(rename(d, &r, "Hello 2").is_err());
         delete(d, &r).unwrap();
         assert_eq!(list(d).len(), 2);
+    }
+
+    #[test]
+    fn diary_entries_get_a_day_title() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        let day = diary_date("diari/2026_12_05.md").unwrap();
+        assert_eq!(diary_title(day, today), "Saturday 5 December");
+        let old = diary_date("2025_03_07.md").unwrap();
+        assert_eq!(diary_title(old, today), "Friday 7 March 2025");
+        assert_eq!(diary_date("2026_12_05 2.md"), None);
+        assert_eq!(diary_date("2026_13_05.md"), None);
+        assert_eq!(diary_date("Shopping.md"), None);
     }
 
     #[test]

@@ -551,7 +551,7 @@ component ListPane inherits Rectangle {
                         color: Palette.foreground;
                         overflow: elide;
                     }
-                    Text {
+                    if n.subtitle != "": Text {
                         text: n.subtitle;
                         font-size: 11px;
                         color: Palette.foreground.with-alpha(0.55);
@@ -1205,11 +1205,13 @@ component NoteEditor inherits Rectangle {
         input.focus();
     }
     forward-focus: input;
+    // Focus mode: no box around the text (the page behind is the paper).
+    in property <bool> bare;
 
     // Light theme: 25% #FCF6E5 paper, 75% white, and no border.
-    background: Palette.color-scheme == ColorScheme.dark ? #ffffff0f : #FEFDF9;
+    background: root.bare ? transparent : Palette.color-scheme == ColorScheme.dark ? #ffffff0f : #FEFDF9;
     border-radius: 4px;
-    border-width: Palette.color-scheme == ColorScheme.dark ? 1px : 0px;
+    border-width: !root.bare && Palette.color-scheme == ColorScheme.dark ? 1px : 0px;
     border-color: input.has-focus ? Palette.accent-background : Palette.border;
     accessible-role: text-input;
     accessible-value: root.text;
@@ -1658,6 +1660,10 @@ component EditorPane inherits Rectangle {
     callback rename(string);
     // Advanced mode (Settings) adds Delete to the menu.
     in property <bool> advanced;
+    // Focus mode: only the editor, in a column in the middle.
+    in property <bool> bare;
+    // The window's width, to centre that column.
+    in property <length> screen-width;
     property <bool> confirm-delete: false;
     // Renaming or confirming a delete: the header shows only that.
     property <bool> header-busy: root.renaming || root.confirm-delete;
@@ -1669,10 +1675,15 @@ component EditorPane inherits Rectangle {
         root.show-help = false;
     }
 
-    background: Palette.background;
+    background: root.bare && Palette.color-scheme != ColorScheme.dark ? #FEFDF9 : Palette.background;
     VerticalLayout {
-        padding: 12px;
-        spacing: 8px;
+        padding: root.bare ? 40px : 12px;
+        padding-left: root.bare ? max(24px, (root.screen-width - 760px) / 2) : 12px;
+        padding-right: self.padding-left;
+        spacing: root.bare ? 0px : 8px;
+        header-box := Rectangle {
+        height: root.bare ? 0px : header.preferred-height;
+        visible: !root.bare;
         header := HorizontalLayout {
             spacing: 8px;
             if root.show-back && !root.header-busy: Button {
@@ -1738,11 +1749,6 @@ component EditorPane inherits Rectangle {
                     width: 12px;
                 }
             }
-            if !root.header-busy: Button {
-                text: root.preview ? "Edit" : "Preview";
-                enabled: !root.pane-open;
-                clicked => { root.toggle-preview(); }
-            }
             // Less-used actions live behind a menu button.
             if !root.header-busy: Button {
                 icon: @image-url("../icons/menu-64.png");
@@ -1751,6 +1757,7 @@ component EditorPane inherits Rectangle {
                 accessible-label: "Menu";
                 clicked => { menu.show(); }
             }
+        }
         }
         if root.show-help: HelpPane {
             vertical-stretch: 1;
@@ -1780,19 +1787,20 @@ component EditorPane inherits Rectangle {
             restore => { root.restore-version(); }
             close => { root.close-history(); }
         }
-        if !root.pane-open && !root.preview && root.link-suggestions.length > 0: ChipRow {
+        if !root.bare && !root.pane-open && !root.preview && root.link-suggestions.length > 0: ChipRow {
             items: root.link-suggestions;
             picked(n) => { root.pick-link(n); }
         }
         if !root.pane-open && !root.preview: NoteEditor {
             vertical-stretch: 1;
+            bare: root.bare;
             text <=> root.text;
             cursor-request: root.cursor-request;
             cursor-request-pos: root.cursor-request-pos;
             edited(t) => { root.edited(t); }
             typed(t, c, p) => { root.link-typed(t, c, p); }
         }
-        if !root.pane-open && !root.preview && root.backlinks.length > 0: ChipRow {
+        if !root.bare && !root.pane-open && !root.preview && root.backlinks.length > 0: ChipRow {
             title: "Linked from:";
             items: root.backlinks;
             picked(n) => { root.open-link("[[" + n + "]]"); }
@@ -1807,8 +1815,8 @@ component EditorPane inherits Rectangle {
     }
 
     menu := PopupWindow {
-        x: header.x + header.width - self.width;
-        y: header.y + header.height + 4px;
+        x: header-box.x + header-box.width - self.width;
+        y: header-box.y + header-box.height + 4px;
         width: 160px;
         Rectangle {
             background: Palette.alternate-background;
@@ -1818,6 +1826,11 @@ component EditorPane inherits Rectangle {
             VerticalLayout {
                 padding: 6px;
                 spacing: 4px;
+                Button {
+                    text: root.preview ? "Edit" : "Preview";
+                    enabled: !root.pane-open;
+                    clicked => { root.toggle-preview(); }
+                }
                 Button {
                     text: "Rename";
                     enabled: !root.show-history;
@@ -2058,6 +2071,14 @@ export component AppWindow inherits Window {
     min-width: 320px;
     min-height: 420px;
     background: Palette.background;
+    // Focus mode (Cmd-F / Ctrl-F): full screen, only the open note's editor.
+    // Cmd-F again or Escape leaves it.
+    in-out property <bool> focus-mode;
+    full-screen: root.focus-mode;
+    changed current-path => {
+        if root.current-path == "" { root.focus-mode = false; }
+        keys.focus();
+    }
 
     in property <[NoteItem]> notes;
     in property <bool> has-workspaces;
@@ -2181,7 +2202,9 @@ export component AppWindow inherits Window {
     // It takes the focus back whenever the screen changes, since the key
     // only reaches it through the focused element.
     init => { keys.focus(); }
-    changed current-path => { keys.focus(); }
+    changed focus-mode => {
+        if !root.focus-mode { keys.focus(); }
+    }
     changed preview => { keys.focus(); }
     changed show-settings => { keys.focus(); }
     changed show-files => { keys.focus(); }
@@ -2194,6 +2217,21 @@ export component AppWindow inherits Window {
         width: root.content-width;
         height: root.height - root.inset-top - root.inset-bottom;
         key-pressed(event) => {
+            if event.modifiers.control && !event.modifiers.alt && (event.text == "f" || event.text == "F") {
+                // Only over a note being edited (not settings or a pane).
+                if root.focus-mode {
+                    root.focus-mode = false;
+                } else if root.current-path != "" && !root.show-settings && !root.show-history && !root.show-files && !root.show-check {
+                    root.show-help = false;
+                    root.preview = false;
+                    root.focus-mode = true;
+                }
+                return accept;
+            }
+            if root.focus-mode && event.text == Key.Escape {
+                root.focus-mode = false;
+                return accept;
+            }
             if (event.text == Key.Back || event.text == Key.Escape) && root.back-pressed(root.wide) {
                 self.focus();
                 return accept;
@@ -2227,7 +2265,7 @@ export component AppWindow inherits Window {
 
         if !root.show-settings: HorizontalLayout {
             vertical-stretch: 1;
-            if root.wide || root.current-path == "": ListPane {
+            if !root.focus-mode && (root.wide || root.current-path == ""): ListPane {
                 width: root.wide ? 340px : root.content-width;
                 notes: root.notes;
                 current: root.current-path;
@@ -2258,12 +2296,14 @@ export component AppWindow inherits Window {
                 migrate => { root.migrate(); }
                 migrate-later => { root.migrate-later(); }
             }
-            if root.wide: Rectangle {
+            if root.wide && !root.focus-mode: Rectangle {
                 width: 1px;
                 background: Palette.foreground.with-alpha(0.12);
             }
             if root.current-path != "": EditorPane {
                 horizontal-stretch: 1;
+                bare: root.focus-mode;
+                screen-width: root.content-width;
                 path: root.current-path;
                 dirty: root.dirty;
                 // Android has its back gesture; a narrow desktop window needs a button.
@@ -2323,7 +2363,7 @@ export component AppWindow inherits Window {
             }
         }
 
-        if root.voice-state != 0: Rectangle {
+        if root.voice-state != 0 && !root.focus-mode: Rectangle {
             background: Palette.alternate-background;
             border-color: Palette.border;
             border-width: 1px;
@@ -2363,7 +2403,7 @@ export component AppWindow inherits Window {
                 }
             }
         }
-        if root.message != "": Rectangle {
+        if root.message != "" && !root.focus-mode: Rectangle {
             background: #d6454530;
             HorizontalLayout {
                 padding: 8px;
