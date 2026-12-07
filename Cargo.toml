@@ -40,9 +40,10 @@ cpal = "0.16"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Dock icon: macOS has no per-window icons, so Slint's Window.icon is ignored.
+# The share menu (a note's "Send to…").
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSImage"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSArray", "NSString", "NSGeometry"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSImage", "NSSharingService", "NSView", "NSWindow"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 slint = { version = "1.19", features = ["backend-android-activity-06"] }
@@ -55,6 +56,8 @@ slint-build = "1.19"
 [dev-dependencies]
 hound = "3.5.1"
 i-slint-backend-testing = "=1.19.1"
+# Touch events (long press, selection handles) in tests.
+i-slint-core = "=1.19.1"
 tempfile = "3"
 
 [package.metadata.android]

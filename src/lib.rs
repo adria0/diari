@@ -206,6 +206,30 @@ fn platform_open_file(path: &std::path::Path, note: &str) -> Result<(), String> 
     }
 }
 
+/// Offer `text` to other apps (the system's share sheet), titled `title`.
+fn platform_send(title: &str, text: &str) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return android::send_text(title, text);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = title;
+        macos::share_text(text)
+    }
+    #[cfg(not(any(target_os = "android", target_os = "macos")))]
+    return platform_open_url(&format!("mailto:?subject={}&body={}", url_encode(title), url_encode(text)));
+}
+
+/// Percent-encodes everything but unreserved characters (for mailto: links).
+#[cfg(not(any(target_os = "android", target_os = "macos")))]
+fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 #[cfg(not(target_os = "android"))]
 fn desktop_open(what: &std::ffi::OsStr) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -603,6 +627,19 @@ impl App {
         {
             let _ = into_note;
             self.show_message("Taking pictures works on Android; on desktop, drop pictures on the window.", 6);
+        }
+    }
+
+    /// "Send to…": hand the open note's text to another app through the
+    /// system's share sheet (Android's chooser, the macOS share menu).
+    /// Elsewhere it opens a new mail with the note in it.
+    fn send_note(self: &Rc<Self>) {
+        let Some(path) = self.editor.borrow().path.clone() else { return };
+        self.save_now();
+        let text = self.ui().get_editor_text().to_string();
+        let title = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".md").to_string();
+        if let Err(e) = platform_send(&title, &text) {
+            self.show_message(format!("Could not send {title}: {e}"), 6);
         }
     }
 
@@ -1844,6 +1881,7 @@ pub fn run(
     ui.on_voice_download(|| with_app(|a| a.voice_download()));
     ui.on_close_check(|| with_app(|a| a.close_check()));
     ui.on_open_file(|n| with_app(|a| a.open_attachment(&n)));
+    ui.on_send_note(|| with_app(|a| a.send_note()));
     ui.on_delete_file(|n| with_app(|a| a.delete_attachment(&n)));
     ui.on_quick_add(|t| {
         with_app(|a| {

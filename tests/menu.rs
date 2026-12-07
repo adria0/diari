@@ -87,6 +87,15 @@ fn menu_entries_work() {
     click(&ui, "Voice note");
     assert_eq!(*voices.borrow(), vec![true, false]);
 
+    // Send to
+    let sends = Rc::new(Cell::new(0));
+    let s = sends.clone();
+    ui.on_send_note(move || s.set(s.get() + 1));
+    click(&ui, "Menu");
+    click_menu(&ui, "Send to");
+    assert_eq!(sends.get(), 1, "Send to did nothing");
+    assert!(!visible(&ui, "Send to"), "menu stayed open");
+
     // History
     click(&ui, "Menu");
     click_menu(&ui, "History");

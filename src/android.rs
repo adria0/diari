@@ -706,3 +706,32 @@ mod tests {
         assert_eq!(combine_share("Only", ""), "Only");
     }
 }
+
+/// Offers a note's text to other apps: Android's "Send to" chooser, with
+/// `title` as the subject (mail apps use it).
+pub fn send_text(title: &str, text: &str) -> Result<(), String> {
+    let app = current_app()?;
+    with_activity(&app, |env, activity| {
+        let action = env.new_string("android.intent.action.SEND")?;
+        let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[JValue::Object(&action)])?;
+        let mime = env.new_string("text/plain")?;
+        env.call_method(&intent, "setType", "(Ljava/lang/String;)Landroid/content/Intent;", &[JValue::Object(&mime)])?;
+        let put = "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;";
+        for (key, value) in [("android.intent.extra.SUBJECT", title), ("android.intent.extra.TEXT", text)] {
+            let k = env.new_string(key)?;
+            let v = env.new_string(value)?;
+            env.call_method(&intent, "putExtra", put, &[JValue::Object(&k), JValue::Object(&v)])?;
+        }
+        let label = env.new_string("Send to")?;
+        let chooser = env
+            .call_static_method(
+                "android/content/Intent",
+                "createChooser",
+                "(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;",
+                &[JValue::Object(&intent), JValue::Object(&label)],
+            )?
+            .l()?;
+        start_activity(env, activity, &chooser)
+    })
+    .ok_or_else(|| "no app to send it to".to_string())
+}

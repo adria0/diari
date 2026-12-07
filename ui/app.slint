@@ -1180,6 +1180,103 @@ component RunText inherits Text {
     }
 }
 
+// Cut / Copy / Paste / Select all over a touch selection (Android). Not a
+// popup, so a touch elsewhere (on a handle, say) isn't spent closing it.
+component SelBarButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: label.preferred-width + 20px;
+    background: ta.pressed ? Palette.accent-background.with-alpha(0.3) : transparent;
+    border-radius: 6px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        color: Palette.foreground;
+        font-size: 14px;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component SelBar inherits Rectangle {
+    in property <bool> read-only;
+    callback cut();
+    callback copy();
+    callback paste();
+    callback select-all();
+    height: 40px;
+    width: row.preferred-width;
+    background: Palette.alternate-background;
+    border-color: Palette.border;
+    border-width: 1px;
+    border-radius: 8px;
+    drop-shadow-blur: 6px;
+    drop-shadow-color: #00000040;
+    row := HorizontalLayout {
+        padding: 4px;
+        spacing: 2px;
+        if !root.read-only: SelBarButton {
+            text: "Cut";
+            clicked => { root.cut(); }
+        }
+        SelBarButton {
+            text: "Copy";
+            clicked => { root.copy(); }
+        }
+        if !root.read-only: SelBarButton {
+            text: "Paste";
+            clicked => { root.paste(); }
+        }
+        SelBarButton {
+            text: "Select all";
+            clicked => { root.select-all(); }
+        }
+    }
+}
+
+// A selection handle under one end of a touch selection (Android): a drop
+// whose point touches the text. 44px wide to be easy to grab; the drop is
+// its left half (`start`) or right half (end), so the point is in the
+// middle. Reports the finger in its parent's coordinates.
+component SelHandle inherits Rectangle {
+    in property <bool> start;
+    callback grabbed(length, length);
+    callback dragged(length, length);
+    callback released();
+    width: 44px;
+    height: 36px;
+    Rectangle {
+        x: root.start ? 0 : 22px;
+        y: 0;
+        width: 22px;
+        height: 22px;
+        background: Palette.accent-background;
+        border-top-left-radius: root.start ? 11px : 0;
+        border-top-right-radius: root.start ? 0 : 11px;
+        border-bottom-left-radius: 11px;
+        border-bottom-right-radius: 11px;
+    }
+    TouchArea {
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down {
+                root.grabbed(root.x + self.mouse-x, root.y + self.mouse-y);
+            } else if ev.kind == PointerEventKind.up {
+                root.released();
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.dragged(root.x + self.mouse-x, root.y + self.mouse-y);
+            }
+        }
+    }
+}
+
 // The note's text editor, on a paper-coloured background in the light theme
 // (the standard TextEdit's background can't be changed).
 //
@@ -1272,6 +1369,42 @@ component NoteEditor inherits Rectangle {
     }
 
     property <bool> android: Platform.os == OperatingSystemType.android;
+
+    // A selection made by touch (a long press) has handles to change it:
+    // dragging one moves its end, the other stays (`sel-fixed`). The finger
+    // is followed from where it grabbed the handle (`grab-x/y`), and the
+    // point under the text it moves from (`grab-cx/cy`).
+    property <bool> touch-sel: false;
+    property <int> sel-start: min(input.anchor-position-byte-offset, input.cursor-position-byte-offset);
+    property <int> sel-end: max(input.anchor-position-byte-offset, input.cursor-position-byte-offset);
+    property <RichRect> start-caret: root.rich && root.touch-sel ? RichEdit.caret(root.lay.gen, root.sel-start) : { };
+    property <RichRect> end-caret: root.rich && root.touch-sel ? RichEdit.caret(root.lay.gen, root.sel-end) : { };
+    property <bool> handles: root.rich && root.touch-sel && input.has-selection;
+    property <int> sel-fixed;
+    property <length> grab-x;
+    property <length> grab-y;
+    property <length> grab-cx;
+    property <length> grab-cy;
+    function grab-handle(start: bool, x: length, y: length) {
+        root.dragging-handle = true;
+        let c = start ? root.start-caret : root.end-caret;
+        root.sel-fixed = start ? root.sel-end : root.sel-start;
+        root.grab-x = x;
+        root.grab-y = y;
+        root.grab-cx = c.x;
+        root.grab-cy = c.y + c.h / 2;
+    }
+    function drag-handle(x: length, y: length) {
+        let off = RichEdit.hit(root.lay.gen, root.grab-cx + x - root.grab-x, root.grab-cy + y - root.grab-y);
+        // Never empty, or the handles (and the drag) would go.
+        if off != root.sel-fixed {
+            input.set-selection-offsets(root.sel-fixed, off);
+        }
+    }
+    // A finger is changing the selection (dragging a handle, or on from
+    // the long press): the selection bar waits until it lifts.
+    property <bool> dragging-handle: false;
+    property <bool> extending: false;
 
     changed preedit => { root.typed(input.text, input.cursor-position-byte-offset, input.preedit-text); }
 
@@ -1379,14 +1512,19 @@ component NoteEditor inherits Rectangle {
                 }
                 // Clicks place the cursor, drags select (with a mouse: a
                 // finger scrolls), double clicks select a word.
-                // A long touch selects the word and shows the menu (the menu
-                // area doesn't see touches the TouchArea takes).
+                // A long touch selects the word; dragging on, without
+                // lifting, selects up to the finger. Then handles change
+                // it, and the menu shows (the menu area doesn't see touches
+                // the TouchArea takes).
                 TouchArea {
                     mouse-cursor: MouseCursor.text;
                     property <int> anchor;
                     property <bool> selecting;
                     property <length> press-x;
                     property <length> press-y;
+                    // The long-pressed word, while the finger extends from it.
+                    property <int> word-start;
+                    property <int> word-end;
                     long-press := Timer {
                         interval: 500ms;
                         running: false;
@@ -1394,14 +1532,22 @@ component NoteEditor inherits Rectangle {
                             self.running = false;
                             let w = RichEdit.word(root.lay.gen, RichEdit.hit(root.lay.gen, parent.press-x, parent.press-y));
                             input.set-selection-offsets(w.start, w.end);
-                            menu-area.show({ x: parent.press-x + scroll.x + scroll.content-x, y: parent.press-y + scroll.y + scroll.content-y });
+                            parent.word-start = w.start;
+                            parent.word-end = w.end;
+                            root.extending = true;
+                            root.touch-sel = true;
                         }
                     }
                     pointer-event(ev) => {
                         if ev.kind != PointerEventKind.move {
                             long-press.running = false;
                         }
+                        if ev.kind != PointerEventKind.move && ev.kind != PointerEventKind.down {
+                            root.extending = false;
+                        }
                         if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                            root.touch-sel = false;
+                            root.extending = false;
                             self.press-x = self.mouse-x;
                             self.press-y = self.mouse-y;
                             long-press.running = ev.touch-finger-id != 0;
@@ -1428,6 +1574,14 @@ component NoteEditor inherits Rectangle {
                         }
                         if self.pressed && self.selecting {
                             input.set-selection-offsets(self.anchor, RichEdit.hit(root.lay.gen, self.mouse-x, self.mouse-y));
+                        }
+                        if self.pressed && root.extending {
+                            let off = RichEdit.hit(root.lay.gen, self.mouse-x, self.mouse-y);
+                            if off < self.word-start {
+                                input.set-selection-offsets(self.word-end, off);
+                            } else {
+                                input.set-selection-offsets(self.word-start, max(off, self.word-end));
+                            }
                         }
                     }
                     double-clicked => {
@@ -1521,6 +1675,46 @@ component NoteEditor inherits Rectangle {
                     }
                 }
             }
+        }
+
+        // Over the scroll view, so that dragging them doesn't scroll. Shown
+        // while their end of the selection is in view.
+        if root.handles && root.start-caret.y + root.start-caret.h + scroll.content-y >= 0 && root.start-caret.y + root.start-caret.h + scroll.content-y <= scroll.visible-height: SelHandle {
+            start: true;
+            x: scroll.x + scroll.content-x + root.start-caret.x - 22px;
+            y: scroll.y + scroll.content-y + root.start-caret.y + root.start-caret.h;
+            grabbed(x, y) => { root.grab-handle(true, x, y); }
+            dragged(x, y) => { root.drag-handle(x, y); }
+            released => { root.dragging-handle = false; }
+        }
+        if root.handles && root.end-caret.y + root.end-caret.h + scroll.content-y >= 0 && root.end-caret.y + root.end-caret.h + scroll.content-y <= scroll.visible-height: SelHandle {
+            start: false;
+            x: scroll.x + scroll.content-x + root.end-caret.x - 22px;
+            y: scroll.y + scroll.content-y + root.end-caret.y + root.end-caret.h;
+            grabbed(x, y) => { root.grab-handle(false, x, y); }
+            dragged(x, y) => { root.drag-handle(x, y); }
+            released => { root.dragging-handle = false; }
+        }
+        // Above the selection, or under it when there's no room above.
+        if root.handles && !root.dragging-handle && !root.extending: SelBar {
+            property <length> above: scroll.y + scroll.content-y + root.start-caret.y - self.height - 8px;
+            x: max(scroll.x, min(scroll.x + scroll.visible-width - self.width, scroll.x + scroll.content-x + root.start-caret.x));
+            y: self.above >= scroll.y ? self.above : min(scroll.y + scroll.visible-height - self.height, scroll.y + scroll.content-y + root.end-caret.y + root.end-caret.h + 40px);
+            read-only: root.read-only;
+            cut => {
+                input.cut();
+                root.touch-sel = false;
+            }
+            copy => {
+                input.copy();
+                input.set-selection-offsets(root.sel-end, root.sel-end);
+                root.touch-sel = false;
+            }
+            paste => {
+                input.paste();
+                root.touch-sel = false;
+            }
+            select-all => { input.select-all(); }
         }
     }
 }
@@ -1658,6 +1852,8 @@ component EditorPane inherits Rectangle {
     callback back();
     callback delete();
     callback rename(string);
+    // Send the note to another app (the system's share sheet).
+    callback send-to();
     // Advanced mode (Settings) adds Delete to the menu.
     in property <bool> advanced;
     // Focus mode: only the editor, in a column in the middle.
@@ -1849,6 +2045,11 @@ component EditorPane inherits Rectangle {
                     colorize-icon: true;
                     icon-size: 16px;
                     clicked => { root.photo(); }
+                }
+                Button {
+                    text: "Send to…";
+                    accessible-label: "Send to";
+                    clicked => { root.send-to(); }
                 }
                 Button {
                     text: "History";
@@ -2166,6 +2367,8 @@ export component AppWindow inherits Window {
     callback open-today();
     callback rename-note(string);
     callback delete-note();
+    // The open note's "Send to…": the system's share sheet.
+    callback send-note();
     callback text-edited(string);
     in property <[string]> link-suggestions;
     in property <[string]> backlinks;
@@ -2352,6 +2555,7 @@ export component AppWindow inherits Window {
                 back => { root.back(); }
                 delete => { root.delete-note(); }
                 rename(n) => { root.rename-note(n); }
+                send-to => { root.send-note(); }
             }
             if root.wide && root.current-path == "": Rectangle {
                 horizontal-stretch: 1;

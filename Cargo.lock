@@ -1295,6 +1295,7 @@ dependencies = [
  "git2",
  "hound",
  "i-slint-backend-testing",
+ "i-slint-core",
  "image",
  "jni 0.21.1",
  "log",
