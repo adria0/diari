@@ -1,0 +1,19 @@
+<!-- diari macOS icon: the notebook on a light cream rounded square. macOS 26 puts any
+     icon that doesn't fill this shape on a grey plate, so the macOS one brings its own.
+     The square follows Apple's icon grid: 824 of 1024, centred (here 206 of 256). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fdfaf3"/><stop offset="100%" stop-color="#eee5d2"/></linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff5df"/><stop offset="100%" stop-color="#d9c7a2"/></linearGradient>
+  </defs>
+  <rect x="25" y="25" width="206" height="206" rx="46" fill="url(#bg)"/>
+  <!-- The notebook spans 59..199 x 42..212: centre it in the square. -->
+  <g transform="translate(128 128) scale(0.86) translate(-129 -127)">
+    <rect x="62" y="47" width="140" height="170" rx="16" fill="#8a7a5a" opacity=".22"/>
+    <rect x="59" y="42" width="140" height="170" rx="16" fill="url(#paper)"/>
+    <path d="M75 42 H83 V212 H75 Q59 212 59 196 V58 Q59 42 75 42" fill="#c6b28a"/>
+    <path d="M121 71 L109 128 M149 71 L137 128 M102 90 H163 M97 110 H158" stroke="#28443e" stroke-width="8" stroke-linecap="round"/>
+    <path d="M102 154 H167 M102 170 H153 M102 186 H134" stroke="#8c967f" stroke-width="5" stroke-linecap="round"/>
+    <path d="M161 42 H179 V85 L170 78 L161 85 Z" fill="#c36b4c"/>
+  </g>
+</svg>
