@@ -274,6 +274,21 @@ pub fn diary_title(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
     }
 }
 
+/// Where a line separates weeks in the note list: `days` are the list's
+/// notes in order (their day, for diary entries), and the line goes under
+/// note `i` when it and the next are diary entries of different weeks
+/// (Monday to Sunday).
+pub fn week_breaks(days: &[Option<chrono::NaiveDate>]) -> Vec<bool> {
+    use chrono::Datelike;
+    let week = |d: chrono::NaiveDate| (d.iso_week().year(), d.iso_week().week());
+    (0..days.len())
+        .map(|i| match (days[i], days.get(i + 1).copied().flatten()) {
+            (Some(a), Some(b)) => week(a) != week(b),
+            _ => false,
+        })
+        .collect()
+}
+
 /// Path of today's note (`yyyy_mm_dd.md`, in the journal workspace),
 /// creating it if it doesn't exist.
 pub fn today(dir: &Path, today: chrono::NaiveDate) -> io::Result<String> {
@@ -381,6 +396,17 @@ mod tests {
         assert_eq!(diary_date("2026_12_05 2.md"), None);
         assert_eq!(diary_date("2026_13_05.md"), None);
         assert_eq!(diary_date("Shopping.md"), None);
+    }
+
+    #[test]
+    fn a_line_between_weeks() {
+        let d = |m, dd| Some(chrono::NaiveDate::from_ymd_opt(2026, m, dd).unwrap());
+        // Tue 8, Mon 7 | Sun 6, a note that isn't a day, Sat 5 | Mon 30 Nov.
+        let days = [d(12, 8), d(12, 7), d(12, 6), None, d(12, 5), d(11, 23)];
+        assert_eq!(week_breaks(&days), [false, true, false, false, true, false]);
+        // Across the new year: Mon 4 Jan 2027 starts a week, Fri 1 Jan doesn't.
+        let y = |yy, m, dd| Some(chrono::NaiveDate::from_ymd_opt(yy, m, dd).unwrap());
+        assert_eq!(week_breaks(&[y(2027, 1, 4), y(2027, 1, 1), y(2026, 12, 31)]), [true, false, false]);
     }
 
     #[test]

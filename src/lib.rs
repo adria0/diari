@@ -9,6 +9,7 @@ mod android;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod markdown;
+pub mod moon;
 pub mod notes;
 pub mod richedit;
 pub mod sync;
@@ -496,13 +497,23 @@ impl App {
                     }
                     let subtitle = seen.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ");
                     let title = notes::diary_title(day, today);
-                    return NoteItem { path: n.rel_path.into(), title: title.into(), subtitle: subtitle.into() };
+                    let moon = match moon::event_on(day, &chrono::Local) {
+                        Some(moon::Event::New) => 1,
+                        Some(moon::Event::Full) => 2,
+                        None => 0,
+                    };
+                    return NoteItem { path: n.rel_path.into(), title: title.into(), subtitle: subtitle.into(), moon, week_end: false };
                 }
                 let title = shown.strip_suffix(".md").unwrap_or(shown).to_string();
                 let subtitle = hit.snippet.unwrap_or_else(modified_str);
-                NoteItem { path: n.rel_path.into(), title: title.into(), subtitle: subtitle.into() }
+                NoteItem { path: n.rel_path.into(), title: title.into(), subtitle: subtitle.into(), moon: 0, week_end: false }
             })
             .collect();
+        let days: Vec<_> = items.iter().map(|it| notes::diary_date(&it.path)).collect();
+        let mut items = items;
+        for (it, end) in items.iter_mut().zip(notes::week_breaks(&days)) {
+            it.week_end = end;
+        }
         ui.set_notes(ModelRc::new(VecModel::from(items)));
         // Daily notes live in the journal: only suggest one's name there.
         let in_journal = ws.is_empty() || ws == workspaces::JOURNAL;

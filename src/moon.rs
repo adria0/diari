@@ -84,6 +84,37 @@ pub fn line_for<Z: TimeZone>(day: NaiveDate, tz: &Z) -> String {
     Moon::at(t).line()
 }
 
+/// A new or full moon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    New,
+    Full,
+}
+
+/// The moment `day` starts in `tz` (its first valid local time).
+fn start_of<Z: TimeZone>(day: NaiveDate, tz: &Z) -> DateTime<Utc> {
+    let midnight = day.and_hms_opt(0, 0, 0).unwrap();
+    (0..4)
+        .find_map(|h| tz.from_local_datetime(&(midnight + chrono::Duration::hours(h))).earliest())
+        .map_or_else(|| midnight.and_utc(), |t| t.with_timezone(&Utc))
+}
+
+/// The new or full moon that happens during `day` in `tz`, if one does:
+/// the moon's elongation passes 0° (new) or 180° (full) between the start
+/// of the day and the next. It moves 11–15° a day, so each one falls on
+/// exactly one day.
+pub fn event_on<Z: TimeZone>(day: NaiveDate, tz: &Z) -> Option<Event> {
+    let a = Moon::at(start_of(day, tz)).elongation;
+    let b = Moon::at(start_of(day.succ_opt()?, tz)).elongation;
+    if b < a {
+        Some(Event::New)
+    } else if a < 180.0 && b >= 180.0 {
+        Some(Event::Full)
+    } else {
+        None
+    }
+}
+
 /// Is `line` a moon line as [`Moon::line`] writes it?
 pub fn is_line(line: &str) -> bool {
     let line = line.trim();
@@ -130,6 +161,21 @@ mod tests {
         assert_eq!(at(2024, 5, 4, 0, 0).name(), "Waning crescent");
         // Hours before the next new moon, it's new again.
         assert_eq!(at(2024, 5, 8, 0, 0).name(), "New moon");
+    }
+
+    #[test]
+    fn new_and_full_moon_days() {
+        let d = |y, m, dd| NaiveDate::from_ymd_opt(y, m, dd).unwrap();
+        // New 8 April 2024 18:21 UTC, full 23 April 23:49 UTC.
+        assert_eq!(event_on(d(2024, 4, 8), &Utc), Some(Event::New));
+        assert_eq!(event_on(d(2024, 4, 23), &Utc), Some(Event::Full));
+        // In Barcelona (UTC+2) that full moon is on the 24th.
+        let bcn = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+        assert_eq!(event_on(d(2024, 4, 23), &bcn), None);
+        assert_eq!(event_on(d(2024, 4, 24), &bcn), Some(Event::Full));
+        // Exactly one of each in a lunar month.
+        let days: Vec<_> = (0..30).filter_map(|i| event_on(d(2024, 4, 1) + chrono::Duration::days(i), &Utc)).collect();
+        assert_eq!(days, vec![Event::New, Event::Full]);
     }
 
     #[test]

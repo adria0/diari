@@ -66,6 +66,22 @@ fn main() {
     win.set_size(PhysicalSize::new((W as f32 * SCALE) as u32, (H as f32 * SCALE) as u32));
     ui.show().unwrap();
     ui.set_current_path("diari/2026_11_28.md".into());
+    // Diary entries in the list: two with a new or full moon, and lines
+    // between weeks.
+    let item = |path: &str, title: &str, subtitle: &str, moon: i32, week_end: bool| diari::NoteItem {
+        path: path.into(),
+        title: title.into(),
+        subtitle: subtitle.into(),
+        moon,
+        week_end,
+    };
+    ui.set_notes(std::rc::Rc::new(slint::VecModel::from(vec![
+        item("diari/2026_11_28.md", "Saturday 28 November", "#running", 0, false),
+        item("diari/2026_11_24.md", "Tuesday 24 November", "", 2, false),
+        item("diari/2026_11_23.md", "Monday 23 November", "", 0, true),
+        item("diari/2026_11_22.md", "Sunday 22 November", "#family", 0, true),
+        item("diari/2026_11_09.md", "Monday 9 November", "#idea #reading", 1, false),
+    ])).into());
     let text = args.get(4).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| {
         "# 2026_11_28\n\n## Calendar\n- 09:30 Standup with **Marta**\n\n### To do\n- [x] Book *train* tickets\n- [ ] Review ***urgent*** stuff, `**not code**`\n\nSome **bold text**, some _italic text_ and a long line that should wrap nicely at the edge of the editor so we can see how wrapping behaves with styles and more words to make it wrap again.\nAccents: pa amb tomàquet, açò és fàcil 😀 done.\n".into()
     });

@@ -4,6 +4,10 @@ export struct NoteItem {
     path: string,
     title: string,
     subtitle: string,
+    // A diary entry's day has a new (1) or full (2) moon; else 0.
+    moon: int,
+    // A line under it: the next note is a diary entry of another week.
+    week-end: bool,
 }
 
 export struct WorkspaceItem {
@@ -540,16 +544,42 @@ component ListPane inherits Rectangle {
                 ta := TouchArea {
                     clicked => { root.open(n.path); }
                 }
+                // Between weeks: a short line, at the bottom edge.
+                if n.week-end: Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - 0.5px;
+                    width: parent.width * 0.3;
+                    height: 1px;
+                    background: Palette.foreground.with-alpha(0.45);
+                }
                 VerticalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
                     alignment: center;
                     spacing: 2px;
-                    Text {
-                        text: n.title;
-                        font-size: 15px;
-                        color: Palette.foreground;
-                        overflow: elide;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        Text {
+                            text: n.title;
+                            font-size: 15px;
+                            color: Palette.foreground;
+                            overflow: elide;
+                        }
+                        // The moon after the day: full is a lit disc, new a dark one.
+                        if n.moon != 0: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 11px;
+                                height: 11px;
+                                border-radius: 5.5px;
+                                background: n.moon == 2 ? #f3d46b : #3b3f4a;
+                                border-width: 1px;
+                                border-color: n.moon == 2 ? #d9b84a : Palette.foreground.with-alpha(0.45);
+                                accessible-role: image;
+                                accessible-label: n.moon == 2 ? "Full moon" : "New moon";
+                            }
+                        }
                     }
                     if n.subtitle != "": Text {
                         text: n.subtitle;
