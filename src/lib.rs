@@ -496,7 +496,8 @@ impl App {
                         }
                     }
                     let subtitle = seen.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ");
-                    let title = notes::diary_title(day, today);
+                    // The month is added below, to its oldest day.
+                    let title = notes::diary_title(day, today, false);
                     let moon = match moon::event_on(day, &chrono::Local) {
                         Some(moon::Event::New) => 1,
                         Some(moon::Event::Full) => 2,
@@ -509,8 +510,18 @@ impl App {
                 NoteItem { path: n.rel_path.into(), title: title.into(), subtitle: subtitle.into(), moon: 0, week_end: false }
             })
             .collect();
-        let days: Vec<_> = items.iter().map(|it| notes::diary_date(&it.path)).collect();
         let mut items = items;
+        // The journal lists its days newest first (other notes after them,
+        // most recently edited first); other workspaces, by last edit.
+        if ws.is_empty() || ws == workspaces::JOURNAL {
+            notes::sort_by_day(&mut items, |it| &it.path);
+        }
+        let days: Vec<_> = items.iter().map(|it| notes::diary_date(&it.path)).collect();
+        for ((it, day), first) in items.iter_mut().zip(&days).zip(notes::month_firsts(&days)) {
+            if let (Some(day), true) = (day, first) {
+                it.title = notes::diary_title(*day, today, true).into();
+            }
+        }
         for (it, end) in items.iter_mut().zip(notes::week_breaks(&days)) {
             it.week_end = end;
         }

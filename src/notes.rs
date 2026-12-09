@@ -263,15 +263,41 @@ pub fn diary_date(rel: &str) -> Option<chrono::NaiveDate> {
     chrono::NaiveDate::parse_from_str(stem, "%Y_%m_%d").ok()
 }
 
-/// How a diary entry is named in the note list: "Saturday 5 December",
-/// with the year when it isn't `today`'s.
-pub fn diary_title(day: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+/// How a diary entry is named in the note list: "Saturday 5", or with
+/// the month ("Tuesday 1 December") when `month`, and then the year too
+/// when it isn't `today`'s.
+pub fn diary_title(day: chrono::NaiveDate, today: chrono::NaiveDate, month: bool) -> String {
     use chrono::Datelike;
-    if day.year() == today.year() {
+    if !month {
+        day.format("%A %-d").to_string()
+    } else if day.year() == today.year() {
         day.format("%A %-d %B").to_string()
     } else {
         day.format("%A %-d %B %Y").to_string()
     }
+}
+
+/// Which diary entries name their month in the list: the oldest of each
+/// month among `days` (the list's notes; `None` for other notes).
+pub fn month_firsts(days: &[Option<chrono::NaiveDate>]) -> Vec<bool> {
+    use chrono::Datelike;
+    let mut oldest: std::collections::HashMap<(i32, u32), chrono::NaiveDate> = Default::default();
+    for d in days.iter().flatten() {
+        let e = oldest.entry((d.year(), d.month())).or_insert(*d);
+        *e = (*e).min(*d);
+    }
+    days.iter().map(|d| d.is_some_and(|d| oldest[&(d.year(), d.month())] == d)).collect()
+}
+
+/// Diary entries newest day first, then the other notes in the order they
+/// were in (a stable sort).
+pub fn sort_by_day<T>(items: &mut [T], path: impl Fn(&T) -> &str) {
+    items.sort_by(|a, b| match (diary_date(path(a)), diary_date(path(b))) {
+        (Some(x), Some(y)) => y.cmp(&x),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
 }
 
 /// Where a line separates weeks in the note list: `days` are the list's
@@ -390,12 +416,24 @@ mod tests {
     fn diary_entries_get_a_day_title() {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
         let day = diary_date("diari/2026_12_05.md").unwrap();
-        assert_eq!(diary_title(day, today), "Saturday 5 December");
+        assert_eq!(diary_title(day, today, true), "Saturday 5 December");
+        assert_eq!(diary_title(day, today, false), "Saturday 5");
         let old = diary_date("2025_03_07.md").unwrap();
-        assert_eq!(diary_title(old, today), "Friday 7 March 2025");
+        assert_eq!(diary_title(old, today, true), "Friday 7 March 2025");
+        assert_eq!(diary_title(old, today, false), "Friday 7");
+        let d = |y, m, dd| Some(chrono::NaiveDate::from_ymd_opt(y, m, dd).unwrap());
+        let days = [d(2026, 12, 8), d(2026, 12, 1), None, d(2026, 11, 30), d(2026, 11, 2), d(2025, 11, 20)];
+        assert_eq!(month_firsts(&days), [false, true, false, false, true, true]);
         assert_eq!(diary_date("2026_12_05 2.md"), None);
         assert_eq!(diary_date("2026_13_05.md"), None);
         assert_eq!(diary_date("Shopping.md"), None);
+    }
+
+    #[test]
+    fn days_sort_newest_first() {
+        let mut v = vec!["diari/2026_12_01.md", "diari/Recipes.md", "diari/2026_12_08.md", "diari/CONFIG.md", "diari/2025_12_31.md"];
+        sort_by_day(&mut v, |p| p);
+        assert_eq!(v, ["diari/2026_12_08.md", "diari/2026_12_01.md", "diari/2025_12_31.md", "diari/Recipes.md", "diari/CONFIG.md"]);
     }
 
     #[test]

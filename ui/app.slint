@@ -544,11 +544,11 @@ component ListPane inherits Rectangle {
                 ta := TouchArea {
                     clicked => { root.open(n.path); }
                 }
-                // Between weeks: a short line, at the bottom edge.
+                // Between weeks: a line across the list, at the bottom edge.
                 if n.week-end: Rectangle {
-                    x: (parent.width - self.width) / 2;
+                    x: 0;
                     y: parent.height - 0.5px;
-                    width: parent.width * 0.3;
+                    width: parent.width;
                     height: 1px;
                     background: Palette.foreground.with-alpha(0.45);
                 }
