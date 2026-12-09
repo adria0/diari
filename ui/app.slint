@@ -8,6 +8,8 @@ export struct NoteItem {
     moon: int,
     // A line under it: the next note is a diary entry of another week.
     week-end: bool,
+    // Today's daily note: its title is bold.
+    today: bool,
 }
 
 export struct WorkspaceItem {
@@ -299,7 +301,6 @@ component ListPane inherits Rectangle {
     callback quick-add(string);
     callback open(string);
     callback create(string);
-    callback today();
     callback voice();
     callback photo();
     // Android: a camera button to add a picture to today's note.
@@ -410,11 +411,6 @@ component ListPane inherits Rectangle {
                     text: root.status-text;
                     clicked => { root.sync-now(); }
                 }
-            }
-            Button {
-                text: "Today";
-                primary: true;
-                clicked => { root.today(); }
             }
             RecordButton {
                 clicked => { root.voice(); }
@@ -563,6 +559,7 @@ component ListPane inherits Rectangle {
                         Text {
                             text: n.title;
                             font-size: 15px;
+                            font-weight: n.today ? 700 : 400;
                             color: Palette.foreground;
                             overflow: elide;
                         }
@@ -2394,7 +2391,6 @@ export component AppWindow inherits Window {
 
     callback open-note(string);
     callback new-note(string);
-    callback open-today();
     callback rename-note(string);
     callback delete-note();
     // The open note's "Send to…": the system's share sheet.
@@ -2511,7 +2507,6 @@ export component AppWindow inherits Window {
                 quick-add(t) => { root.quick-add(t); }
                 open(p) => { root.open-note(p); }
                 create(n) => { root.new-note(n); }
-                today => { root.open-today(); }
                 voice => { root.voice-record(false); }
                 photo => { root.take-photo(false); }
                 can-photo: !root.desktop;

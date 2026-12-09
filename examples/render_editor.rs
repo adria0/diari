@@ -74,6 +74,7 @@ fn main() {
         subtitle: subtitle.into(),
         moon,
         week_end,
+        today: path.ends_with("2026_11_28.md"),
     };
     ui.set_notes(std::rc::Rc::new(slint::VecModel::from(vec![
         item("diari/2026_11_28.md", "Saturday 28 November", "#running", 0, false),

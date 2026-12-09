@@ -503,11 +503,11 @@ impl App {
                         Some(moon::Event::Full) => 2,
                         None => 0,
                     };
-                    return NoteItem { path: n.rel_path.into(), title: title.into(), subtitle: subtitle.into(), moon, week_end: false };
+                    return NoteItem { path: n.rel_path.into(), title: title.into(), subtitle: subtitle.into(), moon, week_end: false, today: day == today };
                 }
                 let title = shown.strip_suffix(".md").unwrap_or(shown).to_string();
                 let subtitle = hit.snippet.unwrap_or_else(modified_str);
-                NoteItem { path: n.rel_path.into(), title: title.into(), subtitle: subtitle.into(), moon: 0, week_end: false }
+                NoteItem { path: n.rel_path.into(), title: title.into(), subtitle: subtitle.into(), moon: 0, week_end: false, today: false }
             })
             .collect();
         let mut items = items;
@@ -1873,7 +1873,6 @@ pub fn run(
             }
         })
     });
-    ui.on_open_today(|| with_app(|a| a.open_today()));
     ui.on_select_workspace(|f| with_app(|a| a.select_workspace(&f)));
     ui.on_new_workspace(|n| with_app(|a| a.new_workspace(&n)));
     ui.on_migrate(|| with_app(|a| a.migrate()));
