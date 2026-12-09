@@ -211,6 +211,17 @@ fn styles(text: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
                 let hashes = bytes[r.start..r.end].iter().take_while(|&&c| c == b'#').count();
                 mark(&mut flags, r.start..r.start + hashes, DIM);
             }
+            // A short callout, `!type- Title`: coloured until the next blank line.
+            Event::Start(Tag::Paragraph) => {
+                let Some((kind, _, _, marker, end)) = crate::markdown::short_callout_at(text, r.start) else { continue };
+                let c = crate::markdown::callout_color(&kind).code() as u8;
+                for b in &mut color[r.start..end] {
+                    *b = c;
+                }
+                let line_end = text[r.start..].find('\n').map_or(text.len(), |i| r.start + i);
+                mark(&mut flags, r.start..r.start + marker, DIM);
+                mark(&mut flags, r.start + marker..line_end, BOLD);
+            }
             // A callout's first line: `> [!type]- Title`.
             Event::Start(Tag::BlockQuote(_)) => {
                 let line_end = text[r.start..].find('\n').map_or(text.len(), |i| r.start + i);
@@ -818,6 +829,11 @@ mod tests {
             v,
             vec![("> ", false, false, 2), ("[!tip]-", false, true, 2), (" Bona idea", true, false, 2), ("> text", false, false, 2)]
         );
+        // The short form, until the next blank line.
+        let l = Layout::new("!tip- Bona idea\ntext\n\nafter", 0, "", 600.0, &m());
+        let r = l.runs(0.0, 100.0, (0, 0));
+        let v: Vec<(&str, bool, bool, i32)> = r.iter().map(|r| (r.text.as_str(), r.bold, r.dim, r.color)).collect();
+        assert_eq!(v, vec![("!tip-", false, true, 2), (" Bona idea", true, false, 2), ("text", false, false, 2), ("after", false, false, 0)]);
         // A plain quote keeps the usual colour.
         let l = Layout::new("> plain", 0, "", 600.0, &m());
         assert!(l.runs(0.0, 100.0, (0, 0)).iter().all(|r| r.color == 0));

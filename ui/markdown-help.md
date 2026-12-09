@@ -49,28 +49,34 @@ above the editor.
 
 ## Callouts
 
-> [!note] A title
-> A box with a title, an icon and a colour.
+!note A title
+A box with a title, an icon and a colour. It goes on
+until the next blank line.
 
-> [!tip]- Folded
-> Starts folded: tap the title in Preview to open it.
+!tip- Folded
+Starts folded: tap the title in Preview to open it.
 
-> [!warning]+ Foldable
-> Starts open, and can be folded.
+!warning+ Foldable
+Starts open, and can be folded.
 
 Types and colours:
 
-> [!note] note, info, todo, abstract, summary
+!note note, info, todo, abstract, summary
 
-> [!tip] tip, hint, important, success, check, done
+!tip tip, hint, important, success, check, done
 
-> [!question] question, help, faq, warning, caution, attention
+!question question, help, faq, warning, caution, attention
 
-> [!danger] danger, error, failure, fail, missing, bug
+!danger danger, error, failure, fail, missing, bug
 
-> [!example] example
+!example example
 
-> [!quote] quote, cite
+!quote quote, cite
+
+The Obsidian way works too, with > on every line:
+
+> [!tip] Also a callout
+> Like this.
 
 ## Tags
 

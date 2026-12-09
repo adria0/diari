@@ -181,6 +181,64 @@ fn callout_style(kind: &str) -> (CalloutColor, &'static str) {
     }
 }
 
+/// The callout types `!type` can start (any type works in `> [!type]`).
+const SHORT_TYPES: &[&str] = &[
+    "note", "abstract", "summary", "tldr", "info", "todo", "tip", "hint", "important", "success", "check", "done",
+    "question", "help", "faq", "warning", "caution", "attention", "failure", "fail", "missing", "danger", "error",
+    "bug", "example", "quote", "cite",
+];
+
+/// A short callout's first line, `!type- Title` (fold marker and title
+/// optional; only the types in `SHORT_TYPES`, so that "!Wow" stays text):
+/// its type, fold marker, title, and the length of `!type-`.
+pub fn parse_short_callout_line(line: &str) -> Option<(String, Option<bool>, String, usize)> {
+    let rest = line.strip_prefix('!')?;
+    let n = rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len());
+    let kind = rest[..n].to_ascii_lowercase();
+    if !SHORT_TYPES.contains(&kind.as_str()) {
+        return None;
+    }
+    let mut after = &rest[n..];
+    let fold = match after.chars().next() {
+        Some('-') => Some(true),
+        Some('+') => Some(false),
+        _ => None,
+    };
+    if fold.is_some() {
+        after = &after[1..];
+    }
+    if !after.is_empty() && !after.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let marker = line.len() - after.len();
+    let mut title = after.trim().to_string();
+    if title.is_empty() {
+        let mut c = kind.chars();
+        title = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+    }
+    Some((kind, fold, title, marker))
+}
+
+/// A short callout (`!type Title` at `start`, where a paragraph starts):
+/// its type, fold, title, the length of `!type-`, and where it ends: at
+/// the next blank line, so what follows without one (more lines, a list)
+/// is in it.
+pub fn short_callout_at(src: &str, start: usize) -> Option<(String, Option<bool>, String, usize, usize)> {
+    let line_end = src[start..].find('\n').map_or(src.len(), |i| start + i);
+    let (kind, fold, title, marker) = parse_short_callout_line(&src[start..line_end])?;
+    let mut end = src.len();
+    let mut at = line_end;
+    while at < src.len() {
+        let next = src[at + 1..].find('\n').map_or(src.len(), |i| at + 1 + i);
+        if src[at + 1..next].trim().is_empty() {
+            end = at + 1;
+            break;
+        }
+        at = next;
+    }
+    Some((kind, fold, title, marker, end))
+}
+
 /// A callout's first line (`[!type]-  Title`, after the `>`): its type,
 /// fold marker and title. The title defaults to the type's name.
 pub fn parse_callout_line(line: &str) -> Option<(String, Option<bool>, String)> {
@@ -221,6 +279,8 @@ struct State {
     task_pos: usize,
     /// The callout being read, and the quote depth it started at.
     callout: Option<(Callout, i32)>,
+    /// A short callout (`!type`) being read: where it ends.
+    short_end: Option<usize>,
     /// The callout's first line (its `[!type] title`) is still in the text
     /// to come and must be left out.
     skip_callout_line: bool,
@@ -384,6 +444,7 @@ pub fn parse(src: &str) -> Vec<Block> {
         open_link: None,
         task_pos: 0,
         callout: None,
+        short_end: None,
         skip_callout_line: false,
         strike: 0,
         table: None,
@@ -397,6 +458,15 @@ pub fn parse(src: &str) -> Vec<Block> {
 
     for (ev, range) in Parser::new_ext(src, opts).into_offset_iter() {
         let is_text = matches!(ev, Event::Text(_));
+        // A short callout ends where the next block starts after it.
+        if let Event::Start(_) = ev {
+            if s.short_end.is_some_and(|end| range.start >= end) {
+                s.flush();
+                s.short_end = None;
+                s.callout = None;
+                s.skip_callout_line = false;
+            }
+        }
         match ev {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {
@@ -411,7 +481,27 @@ pub fn parse(src: &str) -> Vec<Block> {
                     };
                     s.cur = Some((Kind::Heading(l), 0));
                 }
-                Tag::Paragraph => s.ensure_open(),
+                Tag::Paragraph => {
+                    // A short callout: `!type Title`.
+                    if s.callout.is_none() && s.cur.is_none() {
+                        if let Some((kind, fold, title, _, end)) = short_callout_at(src, range.start) {
+                            let (color, icon) = callout_style(&kind);
+                            let c = Callout { color, pos: range.start, fold };
+                            s.out.push(Block {
+                                kind: Kind::CalloutTitle,
+                                text: format!("{icon} {title}"),
+                                indent: (s.quote - 1).max(0) + s.lists.len() as i32,
+                                pos: range.start,
+                                callout: Some(c),
+                                ..Default::default()
+                            });
+                            s.callout = Some((c, s.quote));
+                            s.short_end = Some(end);
+                            s.skip_callout_line = true;
+                        }
+                    }
+                    s.ensure_open()
+                }
                 Tag::CodeBlock(k) => {
                     s.flush();
                     s.cur = Some((Kind::Code, s.indent()));
@@ -492,6 +582,7 @@ pub fn parse(src: &str) -> Vec<Block> {
                     s.flush();
                     if s.callout.is_some_and(|(_, d)| d == s.quote) {
                         s.callout = None;
+                        s.short_end = None;
                         s.skip_callout_line = false;
                     }
                     s.quote -= 1;
@@ -775,6 +866,32 @@ mod tests {
         // Blocks know their callout by where it starts.
         assert_eq!(&src[b[1].pos..b[1].pos + 2], "> ");
         assert!(b[1..4].iter().all(|x| x.pos == b[1].pos));
+    }
+
+    #[test]
+    fn short_callouts() {
+        let src = "!warning Compte\nEl servidor es reinicia.\n- desa\n\nAfter\n\n!tip-\nAmagat\n\n!Wow, no\n\n!todo\n";
+        let b = parse(src);
+        let got: Vec<_> = b.iter().map(|b| (b.kind, b.text.as_str(), b.indent, b.callout.map(|c| (c.color, c.fold)))).collect();
+        use CalloutColor::*;
+        assert_eq!(
+            got,
+            vec![
+                (Kind::CalloutTitle, "⚠️ Compte", 0, Some((Orange, None))),
+                (Kind::Para, "El servidor es reinicia.", 0, Some((Orange, None))),
+                (Kind::ListItem, "• desa", 0, Some((Orange, None))),
+                (Kind::Para, "After", 0, None),
+                (Kind::CalloutTitle, "💡 Tip", 0, Some((Green, Some(true)))),
+                (Kind::Para, "Amagat", 0, Some((Green, Some(true)))),
+                (Kind::Para, "!Wow, no", 0, None),
+                (Kind::CalloutTitle, "☑️ Todo", 0, Some((Blue, None))),
+            ]
+        );
+        assert_eq!(&src[b[0].pos..b[0].pos + 8], "!warning");
+        assert_eq!(parse_short_callout_line("!DANGER+ Ull"), Some(("danger".into(), Some(false), "Ull".into(), 8)));
+        assert_eq!(parse_short_callout_line("!tips"), None);
+        assert_eq!(parse_short_callout_line("!tip: no"), None);
+        assert_eq!(parse_short_callout_line("tip"), None);
     }
 
     #[test]
