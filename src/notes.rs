@@ -242,17 +242,6 @@ pub fn create(dir: &Path, name: &str) -> io::Result<String> {
     Ok(candidate)
 }
 
-/// Default name for a new note: today's date as `yyyy_mm_dd`, or empty if
-/// `yyyy_mm_dd.md` already exists in the notes folder.
-pub fn default_new_name(dir: &Path, today: chrono::NaiveDate) -> String {
-    let name = today.format("%Y_%m_%d").to_string();
-    if dir.join(crate::workspaces::in_journal(dir, &format!("{name}.md"))).exists() {
-        String::new()
-    } else {
-        name
-    }
-}
-
 /// The day of a diary entry: a note named `yyyy_mm_dd.md`, in any folder.
 pub fn diary_date(rel: &str) -> Option<chrono::NaiveDate> {
     let name = rel.rsplit('/').next()?;
@@ -445,16 +434,6 @@ mod tests {
         // Across the new year: Mon 4 Jan 2027 starts a week, Fri 1 Jan doesn't.
         let y = |yy, m, dd| Some(chrono::NaiveDate::from_ymd_opt(yy, m, dd).unwrap());
         assert_eq!(week_breaks(&[y(2027, 1, 4), y(2027, 1, 1), y(2026, 12, 31)]), [true, false, false]);
-    }
-
-    #[test]
-    fn default_new_name_is_today_unless_taken() {
-        let tmp = tempfile::tempdir().unwrap();
-        let d = tmp.path();
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 3, 7).unwrap();
-        assert_eq!(default_new_name(d, day), "2026_03_07");
-        create(d, &default_new_name(d, day)).unwrap();
-        assert_eq!(default_new_name(d, day), "");
     }
 
     #[test]

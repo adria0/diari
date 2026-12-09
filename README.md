@@ -8,7 +8,8 @@ Native markdown notes with automatic git sync, for macOS and Android. It's writt
 </p>
 
 ## Features
-- Lists every `*.md` file in the notes folder, including subfolders. You can search, create, rename and delete notes. Delete (in a note's ⋮ menu) and `CONFIG.md` only show with **Advanced mode** on (Settings).
+- Lists every `*.md` file in the notes folder, including subfolders. You can search, create, rename and delete notes.
+- **Command box** at the top of the list. Typing searches note names and text as you type; Enter or **>** runs a command: `:n Name` creates a note in the current workspace, `:n +1` creates tomorrow's daily note (with tomorrow's calendar events), and `?` lists the commands. Delete (in a note's ⋮ menu) and `CONFIG.md` only show with **Advanced mode** on (Settings).
 - Markdown editor that shows **bold**, *italic*, `==highlights==` and bigger headings as you type (with a monospace editor font; the markup stays visible, fainter), autosaves 1 s after you stop typing, plus a native markdown preview. *Markdown help* in a note's ⋮ menu shows everything a note can have.
 - **Tags.** `#idea` or `#feina/reunió` (nested) anywhere in a note is a tag, coloured in the editor. In the preview, tags show as chips under their line; tap one to list the notes that have it. Searching for `#feina` finds the notes tagged `#feina` or `#feina/…`. While you type `#`, the editor offers the tags you've used, most used first.
 - **Footnotes.** `text[^1]` with `[^1]: the note` anywhere in the note: the preview numbers them in order, lists them at the end, and shows a footnote when you tap its number under the line.
@@ -29,7 +30,7 @@ Native markdown notes with automatic git sync, for macOS and Android. It's writt
   - The speech model (Whisper small, 190 MB) is downloaded once, the first time you use it.
   - The language is set in Settings (`ca` by default; `auto` detects it).
   - Recordings stop on their own after 10 minutes.
-- **Calendars.** When today's note is created, diari adds the day's events from the iCal feeds (Proton Calendar share links, for example) listed in `CONFIG.md` at the top of the notes folder, under a `# cal` heading:
+- **Calendars.** When a daily note is created (today's, or tomorrow's with `:n +1`), diari adds that day's events from the iCal feeds (Proton Calendar share links, for example) listed in `CONFIG.md` at the top of the notes folder, under a `# cal` heading:
 
   ````markdown
   # cal

@@ -292,22 +292,24 @@ component ListPane inherits Rectangle {
     in property <string> current;
     in property <string> status-text;
     in property <int> status-state;
-    in-out property <string> filter;
-    in property <string> default-new-name;
+    // The command box: a search as you type, or a command (`:n Name`, `?`)
+    // run with Enter or ">". `command-help` is what `?` shows.
+    in-out property <string> command;
+    in-out property <string> command-help;
+    callback command-edited(string);
+    callback run-command(string);
     in-out property <string> quick-text;
     // The quick-add bar is only shown when the app was opened to add a line
     // (Android share or the "Quick add" shortcut).
     in-out property <bool> quick-visible;
     callback quick-add(string);
     callback open(string);
-    callback create(string);
     callback voice();
     callback photo();
     // Android: a camera button to add a picture to today's note.
     in property <bool> can-photo;
     callback sync-now();
     callback settings();
-    callback filter-edited(string);
     // Workspaces (top-level folders with their own CONFIG.md). The header
     // shows the active one ("" for all of them) and switches between them.
     in property <bool> has-workspaces;
@@ -324,24 +326,12 @@ component ListPane inherits Rectangle {
     callback migrate-later();
     property <bool> creating-workspace;
 
-    function do-create() {
-        if new-name.text != "" {
-            root.create(new-name.text);
-            new-name.text = root.default-new-name;
-        }
-    }
-
     function do-quick-add() {
         if root.quick-text != "" {
             root.quick-add(root.quick-text);
         }
     }
 
-    changed default-new-name => {
-        if !new-name.has-focus {
-            new-name.text = root.default-new-name;
-        }
-    }
 
     background: Palette.alternate-background;
     VerticalLayout {
@@ -511,23 +501,43 @@ component ListPane inherits Rectangle {
                 }
             }
         }
-        LineEdit {
-            placeholder-text: "Search names and text";
-            text <=> root.filter;
-            edited(t) => { root.filter-edited(t); }
-        }
         HorizontalLayout {
             spacing: 8px;
-            new-name := LineEdit {
-                placeholder-text: "New note name";
-                text: root.default-new-name;
-                accepted => { root.do-create(); }
+            LineEdit {
+                text <=> root.command;
+                edited(t) => { root.command-edited(t); }
+                accepted(t) => { root.run-command(t); }
             }
             Button {
-                text: "Create";
+                text: ">";
                 primary: true;
-                enabled: new-name.text != "";
-                clicked => { root.do-create(); }
+                accessible-label: "Run";
+                clicked => { root.run-command(root.command); }
+            }
+        }
+        // What `?` shows; typing or Close hides it.
+        if root.command-help != "": Rectangle {
+            background: Palette.alternate-background;
+            border-color: Palette.border;
+            border-width: 1px;
+            border-radius: 6px;
+            HorizontalLayout {
+                padding: 10px;
+                spacing: 8px;
+                Text {
+                    text: root.command-help;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                    color: Palette.foreground;
+                    font-size: 13px;
+                }
+                VerticalLayout {
+                    alignment: start;
+                    Button {
+                        text: "Close";
+                        clicked => { root.command-help = ""; }
+                    }
+                }
             }
         }
         ListView {
@@ -2319,8 +2329,12 @@ export component AppWindow inherits Window {
     in property <bool> needs-migration;
     callback migrate();
     callback migrate-later();
+    // The search the list shows (from the command box, or a tapped #tag).
     in-out property <string> filter;
-    in property <string> default-new-name;
+    in-out property <string> command;
+    in-out property <string> command-help;
+    callback command-edited(string);
+    callback run-command(string);
     in-out property <string> current-path;
     in-out property <string> editor-text;
     in-out property <bool> dirty;
@@ -2390,7 +2404,6 @@ export component AppWindow inherits Window {
     in property <string> key-fingerprint;
 
     callback open-note(string);
-    callback new-note(string);
     callback rename-note(string);
     callback delete-note();
     // The open note's "Send to…": the system's share sheet.
@@ -2414,7 +2427,6 @@ export component AppWindow inherits Window {
     callback open-settings();
     callback save-settings();
     callback regenerate-key();
-    callback filter-edited(string);
     callback back();
 
     // Room taken by the system bars (Android 15+ draws apps edge to edge) and,
@@ -2500,19 +2512,19 @@ export component AppWindow inherits Window {
                 current: root.current-path;
                 status-text: root.sync-text;
                 status-state: root.sync-state;
-                filter <=> root.filter;
-                default-new-name: root.default-new-name;
+                command <=> root.command;
+                command-help <=> root.command-help;
+                command-edited(t) => { root.command-edited(t); }
+                run-command(t) => { root.run-command(t); }
                 quick-text <=> root.quick-text;
                 quick-visible <=> root.quick-visible;
                 quick-add(t) => { root.quick-add(t); }
                 open(p) => { root.open-note(p); }
-                create(n) => { root.new-note(n); }
                 voice => { root.voice-record(false); }
                 photo => { root.take-photo(false); }
                 can-photo: !root.desktop;
                 sync-now => { root.sync-now(); }
                 settings => { root.open-settings(); }
-                filter-edited(t) => { root.filter-edited(t); }
                 has-workspaces: root.has-workspaces;
                 workspaces: root.workspaces;
                 active-workspace: root.active-workspace;

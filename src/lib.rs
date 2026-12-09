@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod calendar;
+pub mod command;
 pub mod config;
 pub mod highlight;
 pub mod images;
@@ -104,7 +105,12 @@ struct App {
 
 /// Path of today's daily note (in the journal workspace).
 fn today_name(notes_dir: &std::path::Path) -> String {
-    workspaces::in_journal(notes_dir, &format!("{}.md", chrono::Local::now().format("%Y_%m_%d")))
+    day_name(notes_dir, chrono::Local::now().date_naive())
+}
+
+/// Path of `day`'s daily note (in the journal workspace).
+fn day_name(notes_dir: &std::path::Path, day: chrono::NaiveDate) -> String {
+    workspaces::in_journal(notes_dir, &format!("{}.md", day.format("%Y_%m_%d")))
 }
 
 thread_local! {
@@ -526,13 +532,59 @@ impl App {
             it.week_end = end;
         }
         ui.set_notes(ModelRc::new(VecModel::from(items)));
-        // Daily notes live in the journal: only suggest one's name there.
-        let in_journal = ws.is_empty() || ws == workspaces::JOURNAL;
-        ui.set_default_new_name(if in_journal {
-            notes::default_new_name(&self.shared.notes_dir, chrono::Local::now().date_naive()).into()
-        } else {
-            SharedString::new()
-        });
+    }
+
+    /// The command box changed: search as you type, unless it's a command.
+    fn command_edited(self: &Rc<Self>, text: &str) {
+        let ui = self.ui();
+        ui.set_command_help(SharedString::new());
+        let filter = if command::searches(text) { text.trim() } else { "" };
+        if ui.get_filter() != filter {
+            ui.set_filter(filter.into());
+            self.refresh_list();
+        }
+    }
+
+    /// Enter or ">" in the command box.
+    fn run_command(self: &Rc<Self>, text: &str) {
+        let ui = self.ui();
+        match command::parse(text) {
+            command::Command::Empty | command::Command::Search(_) => self.command_edited(text),
+            command::Command::Help => ui.set_command_help(command::HELP.into()),
+            command::Command::Error(e) => self.show_message(e, 6),
+            command::Command::New(name) => {
+                ui.set_command(SharedString::new());
+                self.new_note(&name);
+            }
+            command::Command::NewDay(days) => {
+                ui.set_command(SharedString::new());
+                let day = chrono::Local::now().date_naive() + chrono::Duration::days(days);
+                self.open_day(day);
+            }
+        }
+    }
+
+    /// Create note `name` in the active workspace (unless the name starts
+    /// with one, `feina/Projecte`) and open it.
+    fn new_note(self: &Rc<Self>, name: &str) {
+        let ws = self.active_workspace();
+        let dir = &self.shared.notes_dir;
+        let named = workspaces::list(dir).iter().any(|w| w.folder == workspaces::folder_of(name));
+        let path = if ws.is_empty() || named { name.to_string() } else { format!("{ws}/{name}") };
+        let res = {
+            let _g = self.shared.fs_lock.lock().unwrap();
+            notes::create(dir, &path)
+        };
+        match res {
+            Ok(rel) => {
+                self.refresh_list();
+                self.open(&rel);
+                if rel == today_name(&self.shared.notes_dir) {
+                    self.add_calendar(rel, chrono::Local::now().date_naive());
+                }
+            }
+            Err(e) => self.show_message(format!("Could not create note: {e}"), 6),
+        }
     }
 
     fn save_now(&self) {
@@ -1057,7 +1109,7 @@ impl App {
                 self.show_message(format!("Added {what}to {rel}"), 4);
                 self.engine.request();
                 if created_today {
-                    self.add_calendar(rel);
+                    self.add_calendar(rel, chrono::Local::now().date_naive());
                 }
                 true
             }
@@ -1183,6 +1235,7 @@ impl App {
     fn open_tag(self: &Rc<Self>, tag: &str) {
         let ui = self.ui();
         ui.set_filter(tag.into());
+        ui.set_command(tag.into());
         if !ui.get_wide() {
             self.save_now();
             self.close_editor();
@@ -1305,7 +1358,8 @@ impl App {
     /// Add the day's events from the calendars listed in CONFIG.md to the
     /// new daily note `rel`. They're fetched in the background; the note can
     /// be used meanwhile.
-    fn add_calendar(self: &Rc<Self>, rel: String) {
+    /// Add `day`'s calendar events to note `rel` (that day's daily note).
+    fn add_calendar(self: &Rc<Self>, rel: String, day: chrono::NaiveDate) {
         let journal = self.shared.notes_dir.join(workspaces::journal(&self.shared.notes_dir));
         let sources = match calendar::load_sources(&journal) {
             Ok(s) => s,
@@ -1318,7 +1372,6 @@ impl App {
             return;
         }
         let ui = self.ui.clone();
-        let day = chrono::Local::now().date_naive();
         let spawned = std::thread::Builder::new().name("diari-calendar".into()).spawn(move || {
             let (block, errors) = calendar::agenda(&sources, day);
             let _ = ui.upgrade_in_event_loop(move |_| {
@@ -1339,25 +1392,31 @@ impl App {
 
     /// Open today's note, creating it if needed.
     fn open_today(self: &Rc<Self>) {
-        // Today's note is in the journal: show that workspace.
+        self.open_day(chrono::Local::now().date_naive());
+    }
+
+    /// Open `day`'s daily note, creating it (with that day's calendar
+    /// events) if needed.
+    fn open_day(self: &Rc<Self>, day: chrono::NaiveDate) {
+        // Daily notes are in the journal: show that workspace.
         let ws = self.active_workspace();
         if !ws.is_empty() && ws != workspaces::JOURNAL {
             self.select_workspace(workspaces::JOURNAL);
         }
         let (res, created) = {
             let _g = self.shared.fs_lock.lock().unwrap();
-            let created = !self.shared.notes_dir.join(today_name(&self.shared.notes_dir)).exists();
-            (notes::today(&self.shared.notes_dir, chrono::Local::now().date_naive()), created)
+            let created = !self.shared.notes_dir.join(day_name(&self.shared.notes_dir, day)).exists();
+            (notes::today(&self.shared.notes_dir, day), created)
         };
         match res {
             Ok(rel) => {
                 self.refresh_list();
                 self.open(&rel);
                 if created {
-                    self.add_calendar(rel);
+                    self.add_calendar(rel, day);
                 }
             }
-            Err(e) => self.show_message(format!("Could not open today's note: {e}"), 6),
+            Err(e) => self.show_message(format!("Could not open the note for {day}: {e}"), 6),
         }
     }
 
@@ -1849,30 +1908,8 @@ pub fn run(
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
     ui.on_open_note(|p| with_app(|a| a.open(&p)));
-    ui.on_new_note(|name| {
-        with_app(|a| {
-            // In the active workspace, unless the name already starts with
-            // one (`feina/Projecte`).
-            let ws = a.active_workspace();
-            let dir = &a.shared.notes_dir;
-            let named = workspaces::list(dir).iter().any(|w| w.folder == workspaces::folder_of(&name));
-            let path = if ws.is_empty() || named { name.to_string() } else { format!("{ws}/{name}") };
-            let res = {
-                let _g = a.shared.fs_lock.lock().unwrap();
-                notes::create(dir, &path)
-            };
-            match res {
-                Ok(rel) => {
-                    a.refresh_list();
-                    a.open(&rel);
-                    if rel == today_name(&a.shared.notes_dir) {
-                        a.add_calendar(rel);
-                    }
-                }
-                Err(e) => a.show_message(format!("Could not create note: {e}"), 6),
-            }
-        })
-    });
+    ui.on_command_edited(|t| with_app(|a| a.command_edited(&t)));
+    ui.on_run_command(|t| with_app(|a| a.run_command(&t)));
     ui.on_select_workspace(|f| with_app(|a| a.select_workspace(&f)));
     ui.on_new_workspace(|n| with_app(|a| a.new_workspace(&n)));
     ui.on_migrate(|| with_app(|a| a.migrate()));
@@ -2004,7 +2041,6 @@ pub fn run(
             a.engine.request();
         })
     });
-    ui.on_filter_edited(|_| with_app(|a| a.refresh_list()));
     ui.on_open_settings(|| {
         with_app(|a| {
             a.load_settings_into_ui();
